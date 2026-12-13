@@ -27,7 +27,10 @@
           <span>私人小說閱讀器</span>
         </div>
         <div class="inline-row">
-          <button id="btn-sidebar-import" class="btn btn-sm btn-primary" title="匯入 JSON">📥 匯入</button>
+          <button id="btn-sidebar-import" class="btn btn-sm btn-primary" title="匯入 JSON">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span>匯入</span>
+          </button>
           <button id="btn-new-novel" class="btn btn-sm btn-secondary" title="新增空小說">＋ 新書</button>
         </div>
       </div>
@@ -40,17 +43,23 @@
       <div class="sidebar-section chapters-section">
         <div class="drawer-subtabs" role="tablist">
           <button class="drawer-subtab active" data-drawer-tab="chapters">
-            章節目錄 <span id="chapter-count" class="badge">0</span>
+            <span>章節目錄</span>
+            <span id="chapter-count" class="badge">0</span>
           </button>
           <button class="drawer-subtab" data-drawer-tab="bookmarks">
-            🔖 書籤 <span id="bookmark-count" class="badge">0</span>
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
+            <span>書籤</span>
+            <span id="bookmark-count" class="badge">0</span>
           </button>
         </div>
 
         <div id="drawer-panel-chapters" class="drawer-panel active">
           <div class="chapter-filter-row">
             <input id="chapter-search" class="search-input" type="search" placeholder="搜尋話數或標題..." />
-            <button id="btn-sort-chapters" class="btn btn-sm btn-ghost" title="切換正序／倒序">⇅ 正序</button>
+            <button id="btn-sort-chapters" class="btn btn-sm btn-ghost" title="切換正序／倒序">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16"/><path d="m4 7 3-3 3 3"/><path d="M17 20V4"/><path d="m14 17 3 3 3-3"/></svg>
+              <span>正序</span>
+            </button>
           </div>
           <ul id="chapter-list" class="chapter-list"></ul>
         </div>
@@ -61,7 +70,10 @@
       </div>
 
       <div class="sidebar-footer">
-        <button id="btn-open-settings" class="btn btn-ghost btn-full">⚙️ 設定、匯入與備份</button>
+        <button id="btn-open-settings" class="btn btn-ghost btn-full">
+          <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>設定、匯入與備份</span>
+        </button>
       </div>
     </aside>
 
@@ -69,7 +81,9 @@
     <main class="main-area">
       <header id="topbar" class="topbar">
         <div class="topbar-left">
-          <button id="btn-toggle-sidebar" class="icon-btn" aria-label="開啟目錄" title="收合／展開目錄">☰</button>
+          <button id="btn-toggle-sidebar" class="icon-btn" aria-label="開啟目錄" title="收合／展開目錄">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+          </button>
           <div class="current-novel-meta">
             <h1 id="active-novel-title">空白書庫</h1>
             <span id="active-chapter-subtitle" class="subtitle">尚未匯入任何小說，請匯入本機 JSON 檔</span>
@@ -77,14 +91,27 @@
         </div>
 
         <nav class="tabs" role="tablist">
-          <button class="tab-btn active" data-tab="reader">📖 閱讀</button>
-          <button class="tab-btn" data-tab="glossary">🗂️ 詞彙</button>
-          <button class="tab-btn" data-tab="import">✨ 翻譯</button>
+          <button class="tab-btn active" data-tab="reader">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/></svg>
+            <span>閱讀</span>
+          </button>
+          <button class="tab-btn" data-tab="glossary">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7"/><path d="M9 11h5"/></svg>
+            <span>詞彙</span>
+          </button>
+          <button class="tab-btn" data-tab="import">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+            <span>翻譯</span>
+          </button>
         </nav>
 
         <div class="topbar-right">
-          <button id="btn-topbar-import" class="icon-btn" title="匯入 JSON（增量合併）" aria-label="匯入 JSON">📥</button>
-          <button id="btn-theme-toggle" class="icon-btn" title="切換淺色／深色模式" aria-label="切換深淺色">🌙</button>
+          <button id="btn-topbar-import" class="icon-btn" title="匯入 JSON（增量合併）" aria-label="匯入 JSON">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          </button>
+          <button id="btn-theme-toggle" class="icon-btn" title="切換淺色／深色模式" aria-label="切換深淺色">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
         </div>
       </header>
 
@@ -106,19 +133,30 @@
             <span id="font-size-label" class="toolbar-label">18px</span>
             <button id="btn-font-inc" class="btn btn-sm btn-ghost" title="放大字體">A+</button>
             <button id="btn-open-typo" class="btn btn-sm btn-ghost" title="排版詳細設定">Aa 排版</button>
-            <button id="btn-add-bookmark" class="btn btn-sm btn-ghost" title="加入目前位置書籤">🔖 書籤</button>
+            <button id="btn-add-bookmark" class="btn btn-sm btn-ghost" title="加入目前位置書籤">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
+              <span>書籤</span>
+            </button>
             <button id="btn-quick-term" class="btn btn-sm btn-secondary">＋ 詞彙</button>
           </div>
         </div>
 
         <article id="reader-content" class="reader-paper">
           <div class="empty-state">
-            <div class="empty-icon">📚</div>
+            <div class="empty-icon">
+              <svg class="ui-ico ui-ico-xl" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/></svg>
+            </div>
             <h2>歡迎使用離線私人小說閱讀器</h2>
             <p>這是一個<strong>純空殼 PWA</strong>，不包含任何預載小說資料。所有章節、詞彙表與閱讀進度都安全儲存在你手機本機的 IndexedDB 中。</p>
             <div class="empty-actions">
-              <button id="btn-empty-import-json" class="btn btn-primary btn-lg">📥 匯入小說 JSON 檔（支援增量合併）</button>
-              <button id="btn-empty-go-import" class="btn btn-secondary">✨ 手動匯入／翻譯單話</button>
+              <button id="btn-empty-import-json" class="btn btn-primary btn-lg">
+                <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                <span>匯入小說 JSON 檔（支援增量合併）</span>
+              </button>
+              <button id="btn-empty-go-import" class="btn btn-secondary">
+                <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+                <span>手動匯入／翻譯單話</span>
+              </button>
             </div>
             <div class="empty-guide">
               <p class="hint"><strong>iPhone / iPad 快速匯入提示：</strong>把電腦匯出的 JSON 檔放到 Google Drive 同步資料夾，在手機開啟「檔案」App 或瀏覽器選檔匯入；加到主畫面後即可完全離線閱讀。</p>
@@ -127,9 +165,15 @@
         </article>
 
         <div id="reader-footer-nav" class="reader-nav hidden">
-          <button id="btn-prev-chapter" class="btn btn-secondary">← 上一章</button>
+          <button id="btn-prev-chapter" class="btn btn-secondary">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            <span>上一章</span>
+          </button>
           <span id="reader-progress" class="muted"></span>
-          <button id="btn-next-chapter" class="btn btn-secondary">下一章 →</button>
+          <button id="btn-next-chapter" class="btn btn-secondary">
+            <span>下一章</span>
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
         </div>
       </section>
 
@@ -215,7 +259,10 @@
 
             <div class="form-field">
               <div class="inline-between">
-                <label>📄 PDF／📸 截圖匯入</label>
+                <label class="icon-label">
+                  <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                  <span>PDF／截圖匯入</span>
+                </label>
                 <button id="btn-clear-images" class="btn btn-sm btn-danger-ghost hidden">清空檔案</button>
               </div>
               <div id="image-dropzone" class="dropzone">
@@ -243,14 +290,17 @@
                   <h3>方式 A：Gemini API 一鍵精翻（保留原版排版）</h3>
                   <p class="muted">自動帶入詞彙表與前情提要，保留右對齊、黑框系統盒、螢光警示與空行節奏。</p>
                 </div>
-                <button id="btn-auto-translate" class="btn btn-primary">✨ 開始自動翻譯</button>
+                <button id="btn-auto-translate" class="btn btn-primary">
+                  <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.9 5.2L19 10l-5.1 1.8L12 17l-1.9-5.2L5 10l5.1-1.8z"/></svg>
+                  <span>開始自動翻譯</span>
+                </button>
               </div>
               <div id="translate-progress" class="progress-box hidden"></div>
             </div>
 
             <div id="new-terms-box" class="new-terms-box hidden">
               <div class="card-header">
-                <h3>✨ AI 偵測到新名詞／角色（勾選加入詞彙表）</h3>
+                <h3>AI 偵測到新名詞／角色（勾選加入詞彙表）</h3>
                 <button id="btn-save-selected-terms" class="btn btn-sm btn-primary">加入所選詞彙</button>
               </div>
               <div id="new-terms-list" class="terms-chip-list"></div>
@@ -262,7 +312,10 @@
                   <h3>方式 B：免 API Key 打包模式（貼回 JSON 或純中文）</h3>
                   <p class="muted">複製含詞彙表與排版規則的指令至外部 AI 翻譯後，將回傳的 JSON 貼回下方存檔。</p>
                 </div>
-                <button id="btn-copy-prompt" class="btn btn-secondary">📋 複製翻譯指令</button>
+                <button id="btn-copy-prompt" class="btn btn-secondary">
+                  <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>複製翻譯指令</span>
+                </button>
               </div>
 
               <div class="form-field" style="margin-top: 12px;">
@@ -270,7 +323,10 @@
                 <textarea id="import-zh-text" rows="6" placeholder="將翻譯好的 JSON 或中文貼在這裡，再點下方儲存..."></textarea>
               </div>
               <div class="actions-right">
-                <button id="btn-save-manual" class="btn btn-primary">💾 儲存為本章並閱讀</button>
+                <button id="btn-save-manual" class="btn btn-primary">
+                  <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
+                  <span>儲存為本章並閱讀</span>
+                </button>
               </div>
             </div>
           </div>
@@ -281,23 +337,31 @@
     <!-- Mobile One-Handed Bottom Navigation Bar -->
     <nav id="mobile-bottom-bar" class="mobile-bottom-bar" aria-label="單手閱讀工具列">
       <button id="mob-prev-chapter" class="mob-bar-btn" aria-label="上一章">
-        <span class="mob-bar-ico">←</span>
+        <span class="mob-bar-ico">
+          <svg class="ui-ico ui-ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </span>
         <span class="mob-bar-lbl">上一章</span>
       </button>
       <button id="mob-open-drawer" class="mob-bar-btn" aria-label="目錄與書籤">
-        <span class="mob-bar-ico">📑</span>
+        <span class="mob-bar-ico">
+          <svg class="ui-ico ui-ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+        </span>
         <span class="mob-bar-lbl">目錄</span>
       </button>
       <button id="mob-open-typo" class="mob-bar-btn" aria-label="閱讀排版設定">
-        <span class="mob-bar-ico">Aa</span>
+        <span class="mob-bar-ico mob-bar-aa">Aa</span>
         <span class="mob-bar-lbl">排版</span>
       </button>
       <button id="mob-add-bookmark" class="mob-bar-btn" aria-label="加入書籤">
-        <span class="mob-bar-ico">🔖</span>
+        <span class="mob-bar-ico">
+          <svg class="ui-ico ui-ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
+        </span>
         <span class="mob-bar-lbl">書籤</span>
       </button>
       <button id="mob-next-chapter" class="mob-bar-btn" aria-label="下一章">
-        <span class="mob-bar-ico">→</span>
+        <span class="mob-bar-ico">
+          <svg class="ui-ico ui-ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </span>
         <span class="mob-bar-lbl">下一章</span>
       </button>
     </nav>
@@ -309,7 +373,9 @@
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <h2>Aa 閱讀排版設定</h2>
-        <button id="btn-close-typo" class="icon-btn" aria-label="關閉排版設定">✕</button>
+        <button id="btn-close-typo" class="icon-btn" aria-label="關閉排版設定">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div class="sheet-body">
         <div class="typo-row">
@@ -360,7 +426,10 @@
         </div>
 
         <div class="typo-actions-row">
-          <button id="sheet-theme-toggle" class="btn btn-secondary">🌙 切換深淺色</button>
+          <button id="sheet-theme-toggle" class="btn btn-secondary">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span>切換深淺色</span>
+          </button>
           <button id="sheet-quick-term" class="btn btn-secondary">＋ 快速加詞彙</button>
           <button id="sheet-reset-typo" class="btn btn-ghost">重設預設</button>
         </div>
@@ -372,38 +441,64 @@
   <div id="settings-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-scroll">
       <div class="modal-header">
-        <h2>⚙️ 本機書櫃、匯入與備份設定</h2>
-        <button id="btn-close-settings" class="icon-btn" aria-label="關閉設定">✕</button>
+        <h2 class="icon-heading">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>本機書櫃、匯入與備份設定</span>
+        </h2>
+        <button id="btn-close-settings" class="icon-btn" aria-label="關閉設定">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <!-- Section 1: Library JSON Merge -->
         <div class="backup-box first-box">
           <div class="inline-between">
-            <h3>📥 本機書櫃匯入（增量合併 Merge）</h3>
+            <h3 class="icon-heading">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span>本機書櫃匯入（增量合併 Merge）</span>
+            </h3>
             <span id="storage-status-pill" class="pill">IndexedDB</span>
           </div>
           <p class="hint">依小說與章節編號自動合併：只新增或更新變動章節，不會覆蓋現有閱讀進度、書籤與未變動章節。</p>
           <div class="inline-row wrap-row" style="margin-top: 10px;">
-            <button id="btn-import-library-merge" class="btn btn-primary">⬆️ 選擇小說 JSON 匯入合併</button>
-            <button id="btn-export-full-json" class="btn btn-secondary">⬇️ 匯出完整書庫 JSON</button>
+            <button id="btn-import-library-merge" class="btn btn-primary">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/></svg>
+              <span>選擇小說 JSON 匯入合併</span>
+            </button>
+            <button id="btn-export-full-json" class="btn btn-secondary">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span>匯出完整書庫 JSON</span>
+            </button>
           </div>
           <p id="storage-usage-text" class="hint" style="margin-top: 8px;"></p>
         </div>
 
         <!-- Section 2: Lightweight Progress Backup -->
         <div class="backup-box">
-          <h3>🔖 輕量級進度與設定備份（不含正文）</h3>
+          <h3 class="icon-heading">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
+            <span>輕量級進度與設定備份（不含正文）</span>
+          </h3>
           <p class="hint">僅匯出／還原閱讀進度、每話捲動百分比、書籤與排版設定（檔案極小，適合跨手機快速轉移）。</p>
           <div class="inline-row wrap-row" style="margin-top: 10px;">
-            <button id="btn-export-progress" class="btn btn-secondary">⬇️ 匯出閱讀進度 JSON</button>
-            <button id="btn-import-progress" class="btn btn-secondary">⬆️ 匯入閱讀進度</button>
+            <button id="btn-export-progress" class="btn btn-secondary">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span>匯出閱讀進度 JSON</span>
+            </button>
+            <button id="btn-import-progress" class="btn btn-secondary">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/></svg>
+              <span>匯入閱讀進度</span>
+            </button>
           </div>
         </div>
 
         <!-- Section 3: Phase 2 Cloud Sync Placeholder -->
         <div class="backup-box cloud-placeholder-box">
           <div class="inline-between">
-            <h3>☁️ 私人雲端同步（Google Drive / GAS）</h3>
+            <h3 class="icon-heading">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/></svg>
+              <span>私人雲端同步（Google Drive / GAS）</span>
+            </h3>
             <span class="pill">第二階段預留，本階段純離線</span>
           </div>
           <p class="hint">預留未來串接私人 Google Apps Script (GAS) 同步端點之設定欄位，目前不對外連線。</p>
@@ -415,7 +510,10 @@
 
         <!-- Section 4: Optional Local Gemini API -->
         <div class="backup-box">
-          <h3>✨ 單話精翻 API 設定（選用・僅存本機）</h3>
+          <h3 class="icon-heading">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.9 5.2L19 10l-5.1 1.8L12 17l-1.9-5.2L5 10l5.1-1.8z"/></svg>
+            <span>單話精翻 API 設定（選用・僅存本機）</span>
+          </h3>
           <div class="form-field" style="margin-top: 8px;">
             <label for="setting-api-key">Gemini API Key</label>
             <input id="setting-api-key" type="password" placeholder="貼上個人 API Key（僅存於本機 IndexedDB，不會上傳）" />
@@ -432,7 +530,10 @@
 
         <!-- Section 5: Danger Zone -->
         <div class="backup-box danger-box">
-          <h3>🗑️ 危險操作</h3>
+          <h3 class="icon-heading">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            <span>危險操作</span>
+          </h3>
           <p class="hint">清除本機 IndexedDB 中的所有小說正文、詞彙表、書籤與閱讀進度（需要二次確認）。</p>
           <div style="margin-top: 10px;">
             <button id="btn-open-clear-confirm" class="btn btn-danger-ghost">清空本機書庫...</button>
@@ -449,8 +550,13 @@
   <div id="clear-confirm-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-sm">
       <div class="modal-header">
-        <h2>⚠️ 二次確認：清空本機書庫</h2>
-        <button id="btn-close-clear-confirm" class="icon-btn" aria-label="取消">✕</button>
+        <h2 class="icon-heading">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+          <span>二次確認：清空本機書庫</span>
+        </h2>
+        <button id="btn-close-clear-confirm" class="icon-btn" aria-label="取消">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <p class="hint" style="font-size: 13.5px; color: var(--text);">
@@ -472,8 +578,13 @@
   <div id="import-summary-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-sm">
       <div class="modal-header">
-        <h2>✅ 增量匯入結果摘要</h2>
-        <button id="btn-close-import-summary" class="icon-btn" aria-label="關閉">✕</button>
+        <h2 class="icon-heading">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>增量匯入結果摘要</span>
+        </h2>
+        <button id="btn-close-import-summary" class="icon-btn" aria-label="關閉">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div id="import-summary-body" class="summary-grid"></div>
@@ -489,7 +600,9 @@
     <div class="modal-card modal-sm">
       <div class="modal-header">
         <h2>＋ 快速加入詞彙表</h2>
-        <button id="btn-close-quick-term" class="icon-btn" aria-label="關閉">✕</button>
+        <button id="btn-close-quick-term" class="icon-btn" aria-label="關閉">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="form-field">

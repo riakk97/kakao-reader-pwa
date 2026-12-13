@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kkp-reader-shell-v1.0.0';
+const CACHE_NAME = 'kkp-reader-shell-v1.1.0';
 const PRECACHE_URLS = [
   './',
   './index.html',

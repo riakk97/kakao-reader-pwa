@@ -105,8 +105,27 @@
     toast: document.getElementById('toast')
   };
 
+  const ICONS = {
+    book: '<path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/>',
+    bookmark: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+    sort: '<path d="M7 4v16"/><path d="m4 7 3-3 3 3"/><path d="M17 20V4"/><path d="m14 17 3 3 3-3"/>',
+    import: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+    translate: '<path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+    alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>'
+  };
+
+  function iconSvg(name, extraClass = '') {
+    const cls = extraClass ? `ui-ico ${extraClass}` : 'ui-ico';
+    return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+  }
+
   function isMobileViewport() {
-    return window.matchMedia('(max-width: 820px)').matches;
+    return window.matchMedia('(max-width: 768px)').matches;
   }
 
   function showToast(msg) {
@@ -152,7 +171,11 @@
 
   function applySettingsToUI() {
     document.body.dataset.theme = uiSettings.theme;
-    el.btnThemeToggle.textContent = uiSettings.theme === 'dark' ? '☀️' : '🌙';
+    el.btnThemeToggle.innerHTML = uiSettings.theme === 'dark' ? iconSvg('sun') : iconSvg('moon');
+    const sheetThemeBtn = document.getElementById('sheet-theme-toggle');
+    if (sheetThemeBtn) {
+      sheetThemeBtn.innerHTML = `${iconSvg(uiSettings.theme === 'dark' ? 'sun' : 'moon', 'ui-ico-sm')}<span>切換深淺色</span>`;
+    }
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty('--reader-font-size', `${uiSettings.fontSize}px`);
     rootStyle.setProperty('--reader-line-height', String(uiSettings.lineHeight));
@@ -168,7 +191,7 @@
     el.sheetPadVal.textContent = `${uiSettings.padX}px`;
     el.sheetPadRange.value = String(uiSettings.padX);
     el.sheetReadingMode.value = uiSettings.readingMode;
-    el.btnSortChapters.textContent = uiSettings.sortDesc ? '⇅ 倒序' : '⇅ 正序';
+    el.btnSortChapters.innerHTML = `${iconSvg('sort', 'ui-ico-sm')}<span>${uiSettings.sortDesc ? '倒序' : '正序'}</span>`;
 
     if (aiSettings.apiKey && aiSettings.apiKey.trim()) {
       el.apiStatusPill.textContent = `已設定 API Key（${aiSettings.model}）`;
@@ -356,7 +379,7 @@
       novels.forEach((novel) => {
         const li = document.createElement('li');
         li.className = `list-item ${activeNovel && novel.id === activeNovel.id ? 'active' : ''}`;
-        li.innerHTML = `<span class="list-item-title">📘 ${escapeHtml(novel.title)}</span>`;
+        li.innerHTML = `<span class="list-item-title icon-label">${iconSvg('book', 'ui-ico-sm')}<span>${escapeHtml(novel.title)}</span></span>`;
         li.addEventListener('click', async () => {
           await saveCurrentScrollNow();
           await loadNovelContext(novel.id);
@@ -388,10 +411,10 @@
           li.innerHTML = `
             <span class="list-item-title">${escapeHtml(ch.title)}</span>
             ${pctLabel ? `<span class="list-item-sub">${pctLabel}</span>` : ''}
-            <button class="item-del-btn" title="刪除此章">✕</button>
+            <button class="item-del-btn" title="刪除此章" aria-label="刪除此章">${iconSvg('close', 'ui-ico-sm')}</button>
           `;
           li.addEventListener('click', (e) => {
-            if (e.target.classList.contains('item-del-btn')) return;
+            if (e.target.closest('.item-del-btn')) return;
             openChapterByKey(ch.key);
           });
           li.querySelector('.item-del-btn').addEventListener('click', async (e) => {
@@ -412,20 +435,20 @@
     el.bookmarkCount.textContent = String(bookmarks.length);
     el.bookmarkList.innerHTML = '';
     if (!bookmarks.length) {
-      el.bookmarkList.innerHTML = '<li class="muted" style="padding:8px;">尚無書籤，閱讀時點下方「🔖 書籤」即可記錄段落位置</li>';
+      el.bookmarkList.innerHTML = '<li class="muted" style="padding:8px;">尚無書籤，閱讀時點下方「書籤」即可記錄段落位置</li>';
     } else {
       bookmarks.forEach((bm) => {
         const li = document.createElement('li');
         li.className = 'list-item bookmark-item';
         li.innerHTML = `
           <div class="bookmark-head">
-            <span class="list-item-title">🔖 ${escapeHtml(bm.chapterTitle || '章節')}</span>
-            <button class="item-del-btn" title="移除書籤">✕</button>
+            <span class="list-item-title icon-label">${iconSvg('bookmark', 'ui-ico-sm')}<span>${escapeHtml(bm.chapterTitle || '章節')}</span></span>
+            <button class="item-del-btn" title="移除書籤" aria-label="移除書籤">${iconSvg('close', 'ui-ico-sm')}</button>
           </div>
           <div class="bookmark-snippet">${escapeHtml(bm.snippet || `進度 ${Math.round((bm.scrollPercent || 0) * 100)}%`)}</div>
         `;
         li.addEventListener('click', async (e) => {
-          if (e.target.classList.contains('item-del-btn')) return;
+          if (e.target.closest('.item-del-btn')) return;
           await saveCurrentScrollNow();
           activeChapter = await ReaderDB.getChapter(bm.chapterKey);
           renderAll();
@@ -456,11 +479,10 @@
 
   function renderTopMeta() {
     el.activeNovelTitle.textContent = activeNovel ? activeNovel.title : '空白書庫';
-    const visibleBlocks = activeChapter
-      ? activeChapter.paragraphs.filter((p) => p && p.type !== 'blank').length
-      : 0;
+    const idx = activeChapter ? chaptersMeta.findIndex((c) => c.key === activeChapter.key) : -1;
+    const progressPart = idx >= 0 ? ` · ${idx + 1} / ${chaptersMeta.length}` : '';
     el.activeChapterSubtitle.textContent = activeChapter
-      ? `${activeChapter.title}（${visibleBlocks} 段）`
+      ? `${activeChapter.title}${progressPart}`
       : activeNovel
         ? `詞彙表 ${activeGlossary.length} 筆・請匯入或選擇章節`
         : '純空殼閱讀器・請先匯入本機 JSON 檔';
@@ -470,12 +492,12 @@
     if (!activeNovel || !activeChapter) {
       el.readerContent.innerHTML = `
         <div class="empty-state">
-          <div class="empty-icon">📚</div>
+          <div class="empty-icon">${iconSvg('book', 'ui-ico-xl')}</div>
           <h2>${activeNovel ? `「${escapeHtml(activeNovel.title)}」尚無章節` : '歡迎使用離線私人小說閱讀器'}</h2>
           <p>這是一個<strong>純空殼 PWA</strong>，不包含任何預載小說資料。所有章節、詞彙表與閱讀進度都安全儲存在你手機本機的 IndexedDB 中。</p>
           <div class="empty-actions">
-            <button id="btn-empty-import-dyn" class="btn btn-primary btn-lg">📥 匯入小說 JSON 檔（支援增量合併）</button>
-            <button id="btn-empty-go-import-dyn" class="btn btn-secondary">✨ 手動匯入／翻譯單話</button>
+            <button id="btn-empty-import-dyn" class="btn btn-primary btn-lg">${iconSvg('import')}<span>匯入小說 JSON 檔（支援增量合併）</span></button>
+            <button id="btn-empty-go-import-dyn" class="btn btn-secondary">${iconSvg('translate', 'ui-ico-sm')}<span>手動匯入／翻譯單話</span></button>
           </div>
           <div class="empty-guide">
             <p class="hint"><strong>離線使用說明：</strong>支援匯入電腦版完整備份 JSON 或增量更新包；在 iPhone Safari 點「分享 → 加入主畫面」後，斷網也能直接開啟並接續上次閱讀進度。</p>
@@ -595,16 +617,16 @@
       if (item.mimeType === 'application/pdf') {
         card.className = 'image-thumb pdf-thumb';
         card.innerHTML = `
-          <span class="pdf-thumb-icon">📄</span>
+          <span class="pdf-thumb-icon">${iconSvg('file', 'ui-ico-lg')}</span>
           <span class="pdf-thumb-name">${escapeHtml(item.name || 'PDF 檔案')}</span>
-          <button class="image-thumb-del" title="移除此檔">✕</button>
+          <button class="image-thumb-del" title="移除此檔" aria-label="移除此檔">${iconSvg('close', 'ui-ico-sm')}</button>
         `;
       } else {
         card.className = 'image-thumb';
         card.innerHTML = `
           <img src="${item.dataUrl}" alt="截圖 ${idx + 1}" />
           <span class="image-thumb-order">第 ${idx + 1} 張</span>
-          <button class="image-thumb-del" title="移除這張">✕</button>
+          <button class="image-thumb-del" title="移除這張" aria-label="移除這張">${iconSvg('close', 'ui-ico-sm')}</button>
         `;
       }
       card.querySelector('.image-thumb-del').addEventListener('click', () => {
@@ -902,7 +924,7 @@ ${glossaryLines}`;
       let requiredFields = ['translated_paragraphs'];
 
       if (useMedia) {
-        el.translateProgress.textContent = `⏳ 正在透過 ${aiSettings.model} 讀取原版排版並精翻...`;
+        el.translateProgress.textContent = `正在透過 ${aiSettings.model} 讀取原版排版並精翻...`;
         parts.push({ text: buildMediaPrompt(novel, targetGlossary, pendingMedia, false) });
         for (const item of pendingMedia) {
           const parsedMedia = parseDataUrl(item.dataUrl);
@@ -938,7 +960,7 @@ ${glossaryLines}`;
         };
         requiredFields = ['blocks'];
       } else {
-        el.translateProgress.textContent = `⏳ 正在透過 ${aiSettings.model} 精翻 ${koParas.length} 個段落...`;
+        el.translateProgress.textContent = `正在透過 ${aiSettings.model} 精翻 ${koParas.length} 個段落...`;
         parts.push({ text: buildTextPrompt(novel, targetGlossary, koParas, false) });
         schemaProperties = {
           translated_paragraphs: { type: 'ARRAY', items: { type: 'STRING' } },
@@ -1007,7 +1029,7 @@ ${glossaryLines}`;
       );
 
       if (pendingNewTerms.length > 0) {
-        el.translateProgress.textContent = `✅ 精翻完成！下方有 ${pendingNewTerms.length} 個新詞彙建議。`;
+        el.translateProgress.innerHTML = `<span class="inline-status-msg">${iconSvg('check', 'ui-ico-sm')}<span>精翻完成！下方有 ${pendingNewTerms.length} 個新詞彙建議。</span></span>`;
         renderNewTermsBox();
       } else {
         el.translateProgress.classList.add('hidden');
@@ -1015,7 +1037,7 @@ ${glossaryLines}`;
         switchTab('reader');
       }
     } catch (err) {
-      el.translateProgress.textContent = `❌ 翻譯失敗：${err.message}`;
+      el.translateProgress.innerHTML = `<span class="inline-status-msg">${iconSvg('alert', 'ui-ico-sm')}<span>翻譯失敗：${escapeHtml(err.message)}</span></span>`;
     } finally {
       btn.disabled = false;
     }
@@ -1536,7 +1558,10 @@ ${glossaryLines}`;
 
   function registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     }
   }
 
