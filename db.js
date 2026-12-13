@@ -26,6 +26,7 @@
 
   function normalizeTitle(title) {
     return String(title || '')
+      .normalize('NFC')
       .trim()
       .replace(/[《》「」『』【】[\]()（）]/g, '')
       .replace(/\s+/g, ' ')
@@ -33,7 +34,7 @@
   }
 
   function extractChapterNumber(title, id) {
-    const t = String(title || '').trim();
+    const t = String(title || '').normalize('NFC').trim();
     const patterns = [
       /第\s*(\d+)\s*[話화회章回篇]/i,
       /(\d+)\s*[話화회章回篇]/i,
@@ -113,23 +114,189 @@
     return (a.createdAt || 0) - (b.createdAt || 0);
   }
 
-  function extractIncomingNovels(payload) {
+  function normalizeChapterInput(rawCh, fallbackFileName = '', idx = 0) {
+    const ch = rawCh && typeof rawCh === 'object' ? rawCh : {};
+    let rawParas = null;
+    if (Array.isArray(ch.paragraphs)) rawParas = ch.paragraphs;
+    else if (Array.isArray(ch.blocks)) rawParas = ch.blocks;
+    else if (Array.isArray(ch.translated_paragraphs)) rawParas = ch.translated_paragraphs;
+    else if (Array.isArray(ch.content)) rawParas = ch.content;
+    else if (typeof ch.content === 'string') {
+      rawParas = ch.content
+        .split(/\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+
+    const paragraphs = Array.isArray(rawParas) ? rawParas.map(normalizeParagraphBlock) : [];
+    let title = String(ch.title || ch.chapterTitle || ch.name || '')
+      .normalize('NFC')
+      .trim();
+
+    if (!title && fallbackFileName) {
+      const base = String(fallbackFileName)
+        .normalize('NFC')
+        .replace(/\.json$/i, '')
+        .trim();
+      const num = extractChapterNumber(base, ch.id || '');
+      title = num !== null ? `${String(num).padStart(3, '0')}話` : base;
+    }
+    if (!title) {
+      title = `第 ${idx + 1} 話`;
+    }
+
+    return {
+      id: ch.id ? String(ch.id).trim() : '',
+      title,
+      sourceUrl: String(ch.sourceUrl || ''),
+      summary: String(ch.summary || ch.chapter_summary || '').trim(),
+      paragraphs,
+      createdAt: ch.createdAt
+    };
+  }
+
+  function normalizeNovelInput(rawNovel, fallbackFileName = '') {
+    const n = rawNovel && typeof rawNovel === 'object' ? rawNovel : {};
+    const chapters = Array.isArray(n.chapters)
+      ? n.chapters.map((ch, idx) => normalizeChapterInput(ch, n.chapters.length === 1 ? fallbackFileName : '', idx))
+      : [];
+    const glossary = Array.isArray(n.glossary)
+      ? n.glossary
+      : Array.isArray(n.new_terms)
+        ? n.new_terms
+        : Array.isArray(n.terms)
+          ? n.terms
+          : [];
+    return {
+      ...n,
+      title: String(n.title || n.novelTitle || '').normalize('NFC').trim(),
+      chapters,
+      glossary
+    };
+  }
+
+  function extractIncomingNovels(payload, options = {}) {
     if (!payload || typeof payload !== 'object') {
       throw new Error('JSON 內容無效');
     }
+
+    const fileName = options.fileName || '';
+    const buildTargetNovel = (extraTitle, extra = {}) => ({
+      id: options.activeNovelId || undefined,
+      title: String(extraTitle || options.activeNovelTitle || '已匯入小說').normalize('NFC').trim(),
+      style: extra.style || '',
+      summary: extra.summary || '',
+      chapters: extra.chapters || [],
+      glossary: extra.glossary || []
+    });
+
     if (payload.library && Array.isArray(payload.library.novels)) {
-      return payload.library.novels;
+      return payload.library.novels.map((n) => normalizeNovelInput(n));
     }
     if (Array.isArray(payload.novels)) {
-      return payload.novels;
+      return payload.novels.map((n) => normalizeNovelInput(n));
     }
     if (payload.title && (Array.isArray(payload.chapters) || Array.isArray(payload.glossary))) {
-      return [payload];
+      return [normalizeNovelInput(payload, fileName)];
     }
-    if (Array.isArray(payload)) {
-      return payload.filter((item) => item && typeof item === 'object' && item.title);
+
+    // Chapter list wrapper without novel title
+    if (Array.isArray(payload.chapters)) {
+      return [
+        normalizeNovelInput(
+          buildTargetNovel(payload.novelTitle || payload.title, {
+            style: payload.style || '',
+            summary: payload.summary || '',
+            chapters: payload.chapters,
+            glossary: payload.glossary || payload.new_terms || payload.terms || []
+          }),
+          fileName
+        )
+      ];
     }
-    throw new Error('找不到小說資料結構（需包含 library.novels、novels 或單部小說物件）');
+
+    // Single translated chapter JSON (blocks / paragraphs / translated_paragraphs / content)
+    const hasSingleChapterBody =
+      Array.isArray(payload.blocks) ||
+      Array.isArray(payload.paragraphs) ||
+      Array.isArray(payload.translated_paragraphs) ||
+      Array.isArray(payload.content) ||
+      (typeof payload.content === 'string' && payload.content.trim().length > 0);
+    if (hasSingleChapterBody) {
+      const ch = normalizeChapterInput(payload, fileName, 0);
+      const terms = Array.isArray(payload.new_terms)
+        ? payload.new_terms
+        : Array.isArray(payload.glossary)
+          ? payload.glossary
+          : Array.isArray(payload.terms)
+            ? payload.terms
+            : [];
+      return [
+        buildTargetNovel(payload.novelTitle, {
+          chapters: [ch],
+          glossary: terms
+        })
+      ];
+    }
+
+    // Glossary-only or novel metadata-only object
+    const hasGlossaryOrMeta =
+      Array.isArray(payload.glossary) ||
+      Array.isArray(payload.new_terms) ||
+      Array.isArray(payload.terms) ||
+      typeof payload.style === 'string' ||
+      typeof payload.summary === 'string';
+    if (hasGlossaryOrMeta) {
+      const terms = Array.isArray(payload.glossary)
+        ? payload.glossary
+        : Array.isArray(payload.new_terms)
+          ? payload.new_terms
+          : Array.isArray(payload.terms)
+            ? payload.terms
+            : [];
+      return [
+        buildTargetNovel(payload.title || payload.novelTitle, {
+          style: typeof payload.style === 'string' ? payload.style : '',
+          summary: typeof payload.summary === 'string' ? payload.summary : '',
+          chapters: [],
+          glossary: terms
+        })
+      ];
+    }
+
+    // Top-level array: novels, chapters, glossary terms, or raw paragraph blocks
+    if (Array.isArray(payload) && payload.length > 0) {
+      const first = payload[0];
+      if (first && typeof first === 'object') {
+        if (Array.isArray(first.chapters) || Array.isArray(first.glossary)) {
+          return payload.filter((item) => item && typeof item === 'object').map((n) => normalizeNovelInput(n));
+        }
+        if (
+          Array.isArray(first.paragraphs) ||
+          Array.isArray(first.blocks) ||
+          Array.isArray(first.translated_paragraphs) ||
+          first.content !== undefined
+        ) {
+          return [
+            buildTargetNovel('', {
+              chapters: payload.map((ch, idx) => normalizeChapterInput(ch, '', idx))
+            })
+          ];
+        }
+        if (first.ko !== undefined && first.zh !== undefined && first.type === undefined) {
+          return [buildTargetNovel('', { glossary: payload })];
+        }
+        if (first.type !== undefined || first.zh !== undefined) {
+          return [
+            buildTargetNovel('', {
+              chapters: [normalizeChapterInput({ blocks: payload }, fileName, 0)]
+            })
+          ];
+        }
+      }
+    }
+
+    throw new Error('找不到可用的小說、章節或詞彙資料結構');
   }
 
   /**
@@ -672,8 +839,8 @@
     await txDone(tx);
   }
 
-  async function mergeLibraryPayload(payload) {
-    const incomingNovels = extractIncomingNovels(payload);
+  async function mergeLibraryPayload(payload, options = {}) {
+    const incomingNovels = extractIncomingNovels(payload, options);
     if (!incomingNovels.length) {
       throw new Error('匯入檔案中沒有可用的小說資料');
     }
@@ -852,6 +1019,7 @@
     extractChapterNumber,
     buildChapterMergeKey,
     normalizeParagraphBlock,
+    normalizeChapterInput,
     chapterContentSignature,
     compareChapters,
     extractIncomingNovels,

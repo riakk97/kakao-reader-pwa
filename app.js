@@ -1260,16 +1260,84 @@ ${glossaryLines}`;
     document.getElementById('btn-import-library-merge').addEventListener('click', triggerLibraryImport);
 
     el.inputImportLibrary.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
       try {
-        showToast('正在解析並合併小說資料...');
-        const text = await file.text();
-        const payload = JSON.parse(text);
-        const stats = await ReaderDB.mergeLibraryPayload(payload);
+        showToast('正在解析並合併資料...');
+        const totalStats = {
+          addedNovels: 0,
+          matchedNovels: 0,
+          addedChapters: 0,
+          updatedChapters: 0,
+          skippedChapters: 0,
+          addedTerms: 0,
+          updatedTerms: 0,
+          skippedTerms: 0,
+          primaryNovelId: activeNovel?.id || null
+        };
+        let targetNovelId = activeNovel?.id || null;
+        let targetNovelTitle = activeNovel?.title || '';
+        let progressRestored = 0;
+
+        for (const file of files) {
+          const rawText = await file.text();
+          const cleaned = rawText
+            .replace(/^\uFEFF/, '')
+            .trim()
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/, '')
+            .trim();
+          const payload = JSON.parse(cleaned);
+
+          if (payload && payload.format === 'kkp-reader-progress-v1') {
+            const pRes = await ReaderDB.importProgressAndSettings(payload);
+            progressRestored += pRes.mergedCount || 0;
+            continue;
+          }
+
+          const stats = await ReaderDB.mergeLibraryPayload(payload, {
+            activeNovelId: targetNovelId,
+            activeNovelTitle: targetNovelTitle,
+            fileName: file.name
+          });
+
+          totalStats.addedNovels += stats.addedNovels;
+          totalStats.matchedNovels += stats.matchedNovels;
+          totalStats.addedChapters += stats.addedChapters;
+          totalStats.updatedChapters += stats.updatedChapters;
+          totalStats.skippedChapters += stats.skippedChapters;
+          totalStats.addedTerms += stats.addedTerms;
+          totalStats.updatedTerms += stats.updatedTerms;
+          totalStats.skippedTerms += stats.skippedTerms;
+          if (stats.primaryNovelId) {
+            totalStats.primaryNovelId = stats.primaryNovelId;
+            if (!targetNovelId) {
+              targetNovelId = stats.primaryNovelId;
+              const created = await ReaderDB.getNovel(targetNovelId);
+              targetNovelTitle = created?.title || targetNovelTitle;
+            }
+          }
+        }
+
         el.settingsModal.classList.add('hidden');
-        await loadNovelContext(stats.primaryNovelId || activeNovel?.id);
-        showImportSummary(stats);
+        const loadedUi = await ReaderDB.getSetting('ui', {});
+        uiSettings = { ...DEFAULT_UI, ...loadedUi };
+        applySettingsToUI();
+
+        const keepChapterKey =
+          activeNovel && totalStats.primaryNovelId === activeNovel.id ? activeChapter?.key || null : null;
+        await loadNovelContext(totalStats.primaryNovelId || activeNovel?.id, keepChapterKey);
+
+        if (
+          progressRestored > 0 &&
+          totalStats.addedChapters === 0 &&
+          totalStats.updatedChapters === 0 &&
+          totalStats.addedTerms === 0
+        ) {
+          showToast(`已還原 ${progressRestored} 部小說的閱讀進度與設定`);
+        } else {
+          showImportSummary(totalStats);
+        }
       } catch (err) {
         showToast(`匯入失敗：${err.message}`);
       }
