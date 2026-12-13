@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B57D0" />
+      <stop offset="100%" stop-color="#1B6EF3" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="none" stroke="#D3E3FD" stroke-opacity="0.22" stroke-width="4" />
+  <!-- Open Book -->
+  <path d="M256 156 C220 132 164 128 112 142 C102 145 96 153 96 164 L96 350 C96 361 105 369 116 366 C166 353 220 357 256 380 C292 357 346 353 396 366 C407 369 416 361 416 350 L416 164 C416 153 410 145 400 142 C348 128 292 132 256 156 Z" fill="#FFFFFF" />
+  <path d="M256 156 C292 132 348 128 400 142 C410 145 416 153 416 164 L416 350 C416 361 407 369 396 366 C346 353 292 357 256 380 Z" fill="#D3E3FD" />
+  <line x1="256" y1="156" x2="256" y2="380" stroke="#0B57D0" stroke-width="6" stroke-linecap="round" />
+  <!-- Text lines on left page -->
+  <rect x="132" y="196" width="90" height="12" rx="6" fill="#0B57D0" fill-opacity="0.72" />
+  <rect x="132" y="228" width="90" height="12" rx="6" fill="#0B57D0" fill-opacity="0.45" />
+  <rect x="132" y="260" width="76" height="12" rx="6" fill="#0B57D0" fill-opacity="0.45" />
+  <rect x="132" y="292" width="84" height="12" rx="6" fill="#0B57D0" fill-opacity="0.45" />
+  <!-- Text lines on right page -->
+  <rect x="290" y="196" width="90" height="12" rx="6" fill="#0B57D0" fill-opacity="0.72" />
+  <rect x="290" y="228" width="82" height="12" rx="6" fill="#0B57D0" fill-opacity="0.45" />
+  <rect x="290" y="260" width="90" height="12" rx="6" fill="#0B57D0" fill-opacity="0.45" />
+  <rect x="290" y="292" width="68" height="12" rx="6" fill="#0B57D0" fill-opacity="0.45" />
+</svg>

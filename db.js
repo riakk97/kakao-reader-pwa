@@ -1,0 +1,884 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.ReaderDB = factory();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const DB_NAME = 'kkp_reader_pwa_db';
+  const DB_VERSION = 1;
+
+  const STORES = {
+    NOVELS: 'novels',
+    CHAPTERS: 'chapters',
+    GLOSSARY: 'glossary',
+    PROGRESS: 'readingProgress',
+    SETTINGS: 'appSettings'
+  };
+
+  let dbPromise = null;
+
+  function uid(prefix = 'id') {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function normalizeTitle(title) {
+    return String(title || '')
+      .trim()
+      .replace(/[《》「」『』【】[\]()（）]/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+  }
+
+  function extractChapterNumber(title, id) {
+    const t = String(title || '').trim();
+    const patterns = [
+      /第\s*(\d+)\s*[話화회章回篇]/i,
+      /(\d+)\s*[話화회章回篇]/i,
+      /(?:ep|episode|ch|chapter)\.?\s*(\d+)/i,
+      /^0*(\d+)$/,
+      /(\d+)/
+    ];
+    for (const re of patterns) {
+      const m = re.exec(t);
+      if (m) {
+        const num = parseInt(m[1], 10);
+        if (Number.isFinite(num)) return num;
+      }
+    }
+    const idStr = String(id || '').trim();
+    if (idStr) {
+      const m = /(?:^|[_-])0*(\d+)(?:$|[_-])/.exec(idStr) || /(\d+)$/.exec(idStr);
+      if (m) {
+        const num = parseInt(m[1], 10);
+        if (Number.isFinite(num)) return num;
+      }
+    }
+    return null;
+  }
+
+  function buildChapterMergeKey(ch) {
+    const num = extractChapterNumber(ch && ch.title, ch && ch.id);
+    if (num !== null) return `num:${num}`;
+    if (ch && ch.id) return `id:${String(ch.id).trim()}`;
+    return `title:${normalizeTitle(ch && ch.title)}`;
+  }
+
+  function normalizeParagraphBlock(p) {
+    if (typeof p === 'string') {
+      return {
+        type: 'paragraph',
+        align: 'left',
+        italic: false,
+        bold: false,
+        ko: '',
+        zh: p
+      };
+    }
+    const block = p || {};
+    return {
+      type: block.type || 'paragraph',
+      align: block.align || 'left',
+      italic: Boolean(block.italic),
+      bold: Boolean(block.bold),
+      ko: typeof block.ko === 'string' ? block.ko : '',
+      zh: typeof block.zh === 'string' ? block.zh : ''
+    };
+  }
+
+  function chapterContentSignature(ch) {
+    return JSON.stringify({
+      title: String(ch.title || '').trim(),
+      summary: String(ch.summary || '').trim(),
+      sourceUrl: String(ch.sourceUrl || '').trim(),
+      paragraphs: Array.isArray(ch.paragraphs) ? ch.paragraphs.map(normalizeParagraphBlock) : []
+    });
+  }
+
+  function compareChapters(a, b) {
+    const na = typeof a.chapterNum === 'number' ? a.chapterNum : null;
+    const nb = typeof b.chapterNum === 'number' ? b.chapterNum : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na - nb;
+    } else if (na !== null) {
+      return -1;
+    } else if (nb !== null) {
+      return 1;
+    }
+    const sa = typeof a.sortOrder === 'number' ? a.sortOrder : 0;
+    const sb = typeof b.sortOrder === 'number' ? b.sortOrder : 0;
+    if (sa !== sb) return sa - sb;
+    return (a.createdAt || 0) - (b.createdAt || 0);
+  }
+
+  function extractIncomingNovels(payload) {
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('JSON 內容無效');
+    }
+    if (payload.library && Array.isArray(payload.library.novels)) {
+      return payload.library.novels;
+    }
+    if (Array.isArray(payload.novels)) {
+      return payload.novels;
+    }
+    if (payload.title && (Array.isArray(payload.chapters) || Array.isArray(payload.glossary))) {
+      return [payload];
+    }
+    if (Array.isArray(payload)) {
+      return payload.filter((item) => item && typeof item === 'object' && item.title);
+    }
+    throw new Error('找不到小說資料結構（需包含 library.novels、novels 或單部小說物件）');
+  }
+
+  /**
+   * Pure incremental merge computation (testable without IndexedDB).
+   * @param {{ novels: Array, chapters: Array, glossary: Array }} existing
+   * @param {Array} incomingNovels
+   */
+  function computeLibraryMerge(existing, incomingNovels) {
+    const now = Date.now();
+    const existingNovels = Array.isArray(existing.novels) ? existing.novels : [];
+    const existingChapters = Array.isArray(existing.chapters) ? existing.chapters : [];
+    const existingGlossary = Array.isArray(existing.glossary) ? existing.glossary : [];
+
+    const novelById = new Map();
+    const novelByNormTitle = new Map();
+    for (const n of existingNovels) {
+      novelById.set(n.id, n);
+      const nt = normalizeTitle(n.title);
+      if (nt && !novelByNormTitle.has(nt)) {
+        novelByNormTitle.set(nt, n);
+      }
+    }
+
+    const chapterByKey = new Map();
+    const chaptersByNovel = new Map();
+    for (const ch of existingChapters) {
+      chapterByKey.set(ch.key, ch);
+      if (!chaptersByNovel.has(ch.novelId)) chaptersByNovel.set(ch.novelId, []);
+      chaptersByNovel.get(ch.novelId).push(ch);
+    }
+
+    const glossaryByKey = new Map();
+    for (const g of existingGlossary) {
+      glossaryByKey.set(g.key, g);
+    }
+
+    const novelsToPut = [];
+    const chaptersToPut = [];
+    const glossaryToPut = [];
+
+    const stats = {
+      addedNovels: 0,
+      matchedNovels: 0,
+      addedChapters: 0,
+      updatedChapters: 0,
+      skippedChapters: 0,
+      addedTerms: 0,
+      updatedTerms: 0,
+      skippedTerms: 0,
+      primaryNovelId: existingNovels[0]?.id || null
+    };
+
+    incomingNovels.forEach((rawNovel, nIdx) => {
+      if (!rawNovel || typeof rawNovel !== 'object') return;
+      const incomingId = rawNovel.id ? String(rawNovel.id).trim() : '';
+      const rawTitle = String(rawNovel.title || '').trim() || `未命名小說 ${nIdx + 1}`;
+      const normTitle = normalizeTitle(rawTitle);
+
+      // Detail #1: Match novel by id first; if missed, fall back to normalized title.
+      let targetNovel = (incomingId && novelById.get(incomingId)) || (normTitle && novelByNormTitle.get(normTitle)) || null;
+      let targetNovelId;
+
+      if (targetNovel) {
+        stats.matchedNovels++;
+        targetNovelId = targetNovel.id;
+        const mergedNovel = {
+          ...targetNovel,
+          title: targetNovel.title || rawTitle,
+          style: rawNovel.style ? String(rawNovel.style) : targetNovel.style || '',
+          summary: rawNovel.summary ? String(rawNovel.summary) : targetNovel.summary || '',
+          updatedAt: now
+        };
+        novelsToPut.push(mergedNovel);
+        novelById.set(targetNovelId, mergedNovel);
+      } else {
+        stats.addedNovels++;
+        targetNovelId = incomingId || uid('novel');
+        const newNovel = {
+          id: targetNovelId,
+          title: rawTitle,
+          style: String(rawNovel.style || ''),
+          summary: String(rawNovel.summary || ''),
+          createdAt: rawNovel.createdAt || now,
+          updatedAt: now
+        };
+        novelsToPut.push(newNovel);
+        novelById.set(targetNovelId, newNovel);
+        if (normTitle) novelByNormTitle.set(normTitle, newNovel);
+      }
+
+      if (!stats.primaryNovelId || nIdx === 0) {
+        stats.primaryNovelId = targetNovelId;
+      }
+
+      // Build lookup indices for this novel's chapters
+      const novelChapters = chaptersByNovel.get(targetNovelId) || [];
+      const byMergeKey = new Map();
+      const byRawId = new Map();
+      for (const ch of novelChapters) {
+        const mk = ch.mergeKey || buildChapterMergeKey(ch);
+        byMergeKey.set(mk, ch);
+        if (ch.id) byRawId.set(ch.id, ch);
+      }
+
+      const incomingChapters = Array.isArray(rawNovel.chapters) ? rawNovel.chapters : [];
+      incomingChapters.forEach((rawCh, cIdx) => {
+        if (!rawCh || typeof rawCh !== 'object') return;
+        const chTitle = String(rawCh.title || '').trim() || `第 ${cIdx + 1} 話`;
+        const chId = rawCh.id ? String(rawCh.id).trim() : uid('ch');
+        const chapterNum = extractChapterNumber(chTitle, chId);
+        const mergeKey = buildChapterMergeKey({ title: chTitle, id: chId });
+        const paragraphs = Array.isArray(rawCh.paragraphs)
+          ? rawCh.paragraphs.map(normalizeParagraphBlock)
+          : [];
+
+        const candidate = {
+          title: chTitle,
+          summary: String(rawCh.summary || ''),
+          sourceUrl: String(rawCh.sourceUrl || ''),
+          paragraphs
+        };
+        const incomingSig = chapterContentSignature(candidate);
+
+        const existingCh = byMergeKey.get(mergeKey) || byRawId.get(chId) || null;
+        if (existingCh) {
+          const existingSig = existingCh.contentSig || chapterContentSignature(existingCh);
+          if (existingSig !== incomingSig) {
+            const updated = {
+              ...existingCh,
+              id: existingCh.id || chId,
+              novelId: targetNovelId,
+              mergeKey,
+              chapterNum: chapterNum !== null ? chapterNum : existingCh.chapterNum,
+              sortOrder: typeof existingCh.sortOrder === 'number' ? existingCh.sortOrder : cIdx,
+              title: chTitle,
+              sourceUrl: candidate.sourceUrl || existingCh.sourceUrl || '',
+              summary: candidate.summary || existingCh.summary || '',
+              paragraphs,
+              contentSig: incomingSig,
+              updatedAt: now
+            };
+            chaptersToPut.push(updated);
+            chapterByKey.set(updated.key, updated);
+            byMergeKey.set(mergeKey, updated);
+            if (updated.id) byRawId.set(updated.id, updated);
+            stats.updatedChapters++;
+          } else {
+            stats.skippedChapters++;
+          }
+        } else {
+          const key = `${targetNovelId}::${mergeKey}`;
+          const newCh = {
+            key,
+            id: chId,
+            novelId: targetNovelId,
+            mergeKey,
+            chapterNum,
+            sortOrder: cIdx,
+            title: chTitle,
+            sourceUrl: candidate.sourceUrl,
+            summary: candidate.summary,
+            paragraphs,
+            contentSig: incomingSig,
+            createdAt: rawCh.createdAt || now,
+            updatedAt: now
+          };
+          chaptersToPut.push(newCh);
+          chapterByKey.set(key, newCh);
+          byMergeKey.set(mergeKey, newCh);
+          byRawId.set(chId, newCh);
+          novelChapters.push(newCh);
+          chaptersByNovel.set(targetNovelId, novelChapters);
+          stats.addedChapters++;
+        }
+      });
+
+      // Merge glossary by (novelId + normalized Korean term)
+      const incomingGlossary = Array.isArray(rawNovel.glossary) ? rawNovel.glossary : [];
+      incomingGlossary.forEach((rawTerm) => {
+        if (!rawTerm || typeof rawTerm !== 'object') return;
+        const ko = String(rawTerm.ko || '').trim();
+        const zh = String(rawTerm.zh || '').trim();
+        const note = String(rawTerm.note || '').trim();
+        if (!ko || !zh) return;
+
+        const gKey = `${targetNovelId}::${ko.toLowerCase()}`;
+        const existingTerm = glossaryByKey.get(gKey);
+        if (existingTerm) {
+          if (existingTerm.zh !== zh || (existingTerm.note || '') !== note) {
+            const updatedTerm = {
+              ...existingTerm,
+              zh,
+              note,
+              updatedAt: now
+            };
+            glossaryToPut.push(updatedTerm);
+            glossaryByKey.set(gKey, updatedTerm);
+            stats.updatedTerms++;
+          } else {
+            stats.skippedTerms++;
+          }
+        } else {
+          const newTerm = {
+            key: gKey,
+            id: rawTerm.id ? String(rawTerm.id) : uid('term'),
+            novelId: targetNovelId,
+            ko,
+            zh,
+            note,
+            updatedAt: now
+          };
+          glossaryToPut.push(newTerm);
+          glossaryByKey.set(gKey, newTerm);
+          stats.addedTerms++;
+        }
+      });
+    });
+
+    return { novelsToPut, chaptersToPut, glossaryToPut, stats };
+  }
+
+  function openDB() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('此瀏覽器不支援 IndexedDB'));
+        return;
+      }
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (event) => {
+        const db = event.target.result;
+        if (!db.objectStoreNames.contains(STORES.NOVELS)) {
+          const store = db.createObjectStore(STORES.NOVELS, { keyPath: 'id' });
+          store.createIndex('by_title', 'title', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORES.CHAPTERS)) {
+          const store = db.createObjectStore(STORES.CHAPTERS, { keyPath: 'key' });
+          store.createIndex('by_novel', 'novelId', { unique: false });
+          store.createIndex('by_novel_order', ['novelId', 'chapterNum', 'sortOrder'], { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORES.GLOSSARY)) {
+          const store = db.createObjectStore(STORES.GLOSSARY, { keyPath: 'key' });
+          store.createIndex('by_novel', 'novelId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORES.PROGRESS)) {
+          db.createObjectStore(STORES.PROGRESS, { keyPath: 'novelId' });
+        }
+        if (!db.objectStoreNames.contains(STORES.SETTINGS)) {
+          db.createObjectStore(STORES.SETTINGS, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('開啟 IndexedDB 失敗'));
+    });
+    return dbPromise;
+  }
+
+  function reqToPromise(req) {
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function txDone(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+    });
+  }
+
+  async function getAllFromStore(storeName) {
+    const db = await openDB();
+    const tx = db.transaction(storeName, 'readonly');
+    return reqToPromise(tx.objectStore(storeName).getAll());
+  }
+
+  async function listNovels() {
+    const novels = await getAllFromStore(STORES.NOVELS);
+    return novels.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  }
+
+  async function getNovel(id) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.NOVELS, 'readonly');
+    return reqToPromise(tx.objectStore(STORES.NOVELS).get(id));
+  }
+
+  async function saveNovel(novel) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.NOVELS, 'readwrite');
+    const record = {
+      ...novel,
+      updatedAt: Date.now()
+    };
+    tx.objectStore(STORES.NOVELS).put(record);
+    await txDone(tx);
+    return record;
+  }
+
+  async function deleteNovel(novelId) {
+    const db = await openDB();
+    const tx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS], 'readwrite');
+    tx.objectStore(STORES.NOVELS).delete(novelId);
+    tx.objectStore(STORES.PROGRESS).delete(novelId);
+
+    const deleteByNovel = (storeName) =>
+      new Promise((resolve, reject) => {
+        const index = tx.objectStore(storeName).index('by_novel');
+        const req = index.openCursor(IDBKeyRange.only(novelId));
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (cursor) {
+            cursor.delete();
+            cursor.continue();
+          } else {
+            resolve();
+          }
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+    await Promise.all([deleteByNovel(STORES.CHAPTERS), deleteByNovel(STORES.GLOSSARY)]);
+    await txDone(tx);
+  }
+
+  async function listChaptersMeta(novelId) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
+    const index = tx.objectStore(STORES.CHAPTERS).index('by_novel');
+    const items = [];
+    await new Promise((resolve, reject) => {
+      const req = index.openCursor(IDBKeyRange.only(novelId));
+      req.onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const ch = cursor.value;
+        const paras = Array.isArray(ch.paragraphs) ? ch.paragraphs : [];
+        items.push({
+          key: ch.key,
+          id: ch.id,
+          novelId: ch.novelId,
+          mergeKey: ch.mergeKey,
+          chapterNum: ch.chapterNum,
+          sortOrder: ch.sortOrder,
+          title: ch.title,
+          summary: ch.summary || '',
+          sourceUrl: ch.sourceUrl || '',
+          paraCount: paras.filter((p) => p && p.type !== 'blank').length,
+          createdAt: ch.createdAt,
+          updatedAt: ch.updatedAt
+        });
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    return items.sort(compareChapters);
+  }
+
+  async function listChaptersByNovelFull(novelId) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
+    const index = tx.objectStore(STORES.CHAPTERS).index('by_novel');
+    const rows = await reqToPromise(index.getAll(IDBKeyRange.only(novelId)));
+    return rows.sort(compareChapters);
+  }
+
+  async function getChapter(key) {
+    if (!key) return null;
+    const db = await openDB();
+    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
+    return reqToPromise(tx.objectStore(STORES.CHAPTERS).get(key));
+  }
+
+  async function saveChapter(novelId, chapterInput) {
+    const now = Date.now();
+    const existingMeta = await listChaptersMeta(novelId);
+    const chId = chapterInput.id || uid('ch');
+    const title = String(chapterInput.title || '').trim() || `第 ${existingMeta.length + 1} 話`;
+    const chapterNum = extractChapterNumber(title, chId);
+    const mergeKey = buildChapterMergeKey({ title, id: chId });
+    const key = chapterInput.key || `${novelId}::${mergeKey}`;
+    const paragraphs = Array.isArray(chapterInput.paragraphs)
+      ? chapterInput.paragraphs.map(normalizeParagraphBlock)
+      : [];
+
+    const record = {
+      key,
+      id: chId,
+      novelId,
+      mergeKey,
+      chapterNum,
+      sortOrder: typeof chapterInput.sortOrder === 'number' ? chapterInput.sortOrder : existingMeta.length,
+      title,
+      sourceUrl: chapterInput.sourceUrl || '',
+      summary: chapterInput.summary || '',
+      paragraphs,
+      contentSig: chapterContentSignature({
+        title,
+        summary: chapterInput.summary || '',
+        sourceUrl: chapterInput.sourceUrl || '',
+        paragraphs
+      }),
+      createdAt: chapterInput.createdAt || now,
+      updatedAt: now
+    };
+
+    const db = await openDB();
+    const tx = db.transaction(STORES.CHAPTERS, 'readwrite');
+    tx.objectStore(STORES.CHAPTERS).put(record);
+    await txDone(tx);
+    return record;
+  }
+
+  async function deleteChapter(key) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.CHAPTERS, 'readwrite');
+    tx.objectStore(STORES.CHAPTERS).delete(key);
+    await txDone(tx);
+  }
+
+  async function listGlossary(novelId) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.GLOSSARY, 'readonly');
+    const index = tx.objectStore(STORES.GLOSSARY).index('by_novel');
+    const rows = await reqToPromise(index.getAll(IDBKeyRange.only(novelId)));
+    return rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  async function upsertTerm(novelId, term) {
+    const ko = String(term.ko || '').trim();
+    const zh = String(term.zh || '').trim();
+    const note = String(term.note || '').trim();
+    if (!ko || !zh) return null;
+    const key = `${novelId}::${ko.toLowerCase()}`;
+    const record = {
+      key,
+      id: term.id || uid('term'),
+      novelId,
+      ko,
+      zh,
+      note,
+      updatedAt: Date.now()
+    };
+    const db = await openDB();
+    const tx = db.transaction(STORES.GLOSSARY, 'readwrite');
+    tx.objectStore(STORES.GLOSSARY).put(record);
+    await txDone(tx);
+    return record;
+  }
+
+  async function deleteTerm(key) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.GLOSSARY, 'readwrite');
+    tx.objectStore(STORES.GLOSSARY).delete(key);
+    await txDone(tx);
+  }
+
+  async function getProgress(novelId) {
+    if (!novelId) return null;
+    const db = await openDB();
+    const tx = db.transaction(STORES.PROGRESS, 'readonly');
+    const row = await reqToPromise(tx.objectStore(STORES.PROGRESS).get(novelId));
+    return (
+      row || {
+        novelId,
+        lastChapterKey: null,
+        lastChapterTitle: '',
+        scrollMap: {},
+        bookmarks: [],
+        updatedAt: 0
+      }
+    );
+  }
+
+  async function saveProgressRecord(record) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.PROGRESS, 'readwrite');
+    tx.objectStore(STORES.PROGRESS).put({
+      ...record,
+      updatedAt: Date.now()
+    });
+    await txDone(tx);
+  }
+
+  async function saveChapterScroll(novelId, chapterKey, chapterTitle, scrollPercent) {
+    if (!novelId || !chapterKey) return;
+    const progress = await getProgress(novelId);
+    const clamped = Math.max(0, Math.min(1, Number(scrollPercent) || 0));
+    progress.lastChapterKey = chapterKey;
+    progress.lastChapterTitle = chapterTitle || progress.lastChapterTitle || '';
+    progress.scrollMap = progress.scrollMap || {};
+    progress.scrollMap[chapterKey] = {
+      percent: Number(clamped.toFixed(4)),
+      updatedAt: Date.now()
+    };
+    await saveProgressRecord(progress);
+  }
+
+  async function addBookmark(novelId, bookmark) {
+    if (!novelId || !bookmark || !bookmark.chapterKey) return null;
+    const progress = await getProgress(novelId);
+    progress.bookmarks = Array.isArray(progress.bookmarks) ? progress.bookmarks : [];
+    const entry = {
+      id: bookmark.id || uid('bm'),
+      chapterKey: bookmark.chapterKey,
+      chapterTitle: bookmark.chapterTitle || '',
+      paragraphIdx: typeof bookmark.paragraphIdx === 'number' ? bookmark.paragraphIdx : 0,
+      scrollPercent: typeof bookmark.scrollPercent === 'number' ? bookmark.scrollPercent : 0,
+      snippet: String(bookmark.snippet || '').slice(0, 64),
+      createdAt: Date.now()
+    };
+    progress.bookmarks.unshift(entry);
+    await saveProgressRecord(progress);
+    return entry;
+  }
+
+  async function removeBookmark(novelId, bookmarkId) {
+    if (!novelId || !bookmarkId) return;
+    const progress = await getProgress(novelId);
+    progress.bookmarks = (progress.bookmarks || []).filter((b) => b.id !== bookmarkId);
+    await saveProgressRecord(progress);
+  }
+
+  async function getSetting(key, defaultValue = undefined) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.SETTINGS, 'readonly');
+    const row = await reqToPromise(tx.objectStore(STORES.SETTINGS).get(key));
+    return row ? row.value : defaultValue;
+  }
+
+  async function setSetting(key, value) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.SETTINGS, 'readwrite');
+    tx.objectStore(STORES.SETTINGS).put({ key, value, updatedAt: Date.now() });
+    await txDone(tx);
+  }
+
+  async function mergeLibraryPayload(payload) {
+    const incomingNovels = extractIncomingNovels(payload);
+    if (!incomingNovels.length) {
+      throw new Error('匯入檔案中沒有可用的小說資料');
+    }
+
+    const [novels, chapters, glossary] = await Promise.all([
+      getAllFromStore(STORES.NOVELS),
+      getAllFromStore(STORES.CHAPTERS),
+      getAllFromStore(STORES.GLOSSARY)
+    ]);
+
+    const result = computeLibraryMerge({ novels, chapters, glossary }, incomingNovels);
+    const db = await openDB();
+    const tx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY], 'readwrite');
+    const novelStore = tx.objectStore(STORES.NOVELS);
+    const chapterStore = tx.objectStore(STORES.CHAPTERS);
+    const glossaryStore = tx.objectStore(STORES.GLOSSARY);
+
+    result.novelsToPut.forEach((n) => novelStore.put(n));
+    result.chaptersToPut.forEach((c) => chapterStore.put(c));
+    result.glossaryToPut.forEach((g) => glossaryStore.put(g));
+
+    await txDone(tx);
+    return result.stats;
+  }
+
+  async function exportProgressAndSettings() {
+    const [uiSettings, cloudSync, progressList] = await Promise.all([
+      getSetting('ui', {}),
+      getSetting('cloudSync', {}),
+      getAllFromStore(STORES.PROGRESS)
+    ]);
+    return {
+      format: 'kkp-reader-progress-v1',
+      exportedAt: new Date().toISOString(),
+      uiSettings,
+      cloudSync,
+      readingProgress: progressList
+    };
+  }
+
+  async function importProgressAndSettings(data) {
+    if (!data || data.format !== 'kkp-reader-progress-v1') {
+      throw new Error('這不是閱讀進度備份檔（format 須為 kkp-reader-progress-v1）');
+    }
+
+    if (data.uiSettings && typeof data.uiSettings === 'object') {
+      const currentUi = await getSetting('ui', {});
+      await setSetting('ui', { ...currentUi, ...data.uiSettings });
+    }
+    if (data.cloudSync && typeof data.cloudSync === 'object') {
+      const currentCloud = await getSetting('cloudSync', {});
+      await setSetting('cloudSync', { ...currentCloud, ...data.cloudSync });
+    }
+
+    const incomingProgress = Array.isArray(data.readingProgress) ? data.readingProgress : [];
+    const db = await openDB();
+    const tx = db.transaction(STORES.PROGRESS, 'readwrite');
+    const store = tx.objectStore(STORES.PROGRESS);
+
+    let mergedCount = 0;
+    for (const inc of incomingProgress) {
+      if (!inc || !inc.novelId) continue;
+      const existing = await reqToPromise(store.get(inc.novelId));
+      const mergedScroll = { ...(existing?.scrollMap || {}), ...(inc.scrollMap || {}) };
+      const existingBms = Array.isArray(existing?.bookmarks) ? existing.bookmarks : [];
+      const incBms = Array.isArray(inc.bookmarks) ? inc.bookmarks : [];
+      const bmMap = new Map();
+      [...existingBms, ...incBms].forEach((b) => {
+        if (b && b.id) bmMap.set(b.id, b);
+      });
+
+      store.put({
+        novelId: inc.novelId,
+        lastChapterKey: inc.lastChapterKey || existing?.lastChapterKey || null,
+        lastChapterTitle: inc.lastChapterTitle || existing?.lastChapterTitle || '',
+        scrollMap: mergedScroll,
+        bookmarks: Array.from(bmMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
+        updatedAt: Date.now()
+      });
+      mergedCount++;
+    }
+
+    await txDone(tx);
+    return { mergedCount };
+  }
+
+  async function exportFullLibrary(activeNovelId, activeChapterKey) {
+    const novels = await listNovels();
+    const fullNovels = [];
+    let activeChapterId = null;
+
+    for (const novel of novels) {
+      const [chapters, glossary] = await Promise.all([
+        listChaptersByNovelFull(novel.id),
+        listGlossary(novel.id)
+      ]);
+      const matchedActive = chapters.find((c) => c.key === activeChapterKey);
+      if (matchedActive) activeChapterId = matchedActive.id;
+
+      fullNovels.push({
+        id: novel.id,
+        title: novel.title,
+        style: novel.style || '',
+        summary: novel.summary || '',
+        glossary: glossary.map((g) => ({
+          id: g.id,
+          ko: g.ko,
+          zh: g.zh,
+          note: g.note || ''
+        })),
+        chapters: chapters.map((c) => ({
+          id: c.id,
+          title: c.title,
+          sourceUrl: c.sourceUrl || '',
+          summary: c.summary || '',
+          paragraphs: c.paragraphs || [],
+          createdAt: c.createdAt || Date.now()
+        }))
+      });
+    }
+
+    return {
+      exportedAt: new Date().toISOString(),
+      version: 1,
+      library: {
+        novels: fullNovels,
+        activeNovelId: activeNovelId || fullNovels[0]?.id || null,
+        activeChapterId: activeChapterId || fullNovels[0]?.chapters?.[0]?.id || null
+      }
+    };
+  }
+
+  async function clearLocalLibrary() {
+    const db = await openDB();
+    const tx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS], 'readwrite');
+    tx.objectStore(STORES.NOVELS).clear();
+    tx.objectStore(STORES.CHAPTERS).clear();
+    tx.objectStore(STORES.GLOSSARY).clear();
+    tx.objectStore(STORES.PROGRESS).clear();
+    await txDone(tx);
+  }
+
+  async function getStorageStatus() {
+    let persisted = null;
+    if (typeof navigator !== 'undefined' && navigator.storage) {
+      try {
+        if (navigator.storage.persisted) {
+          persisted = await navigator.storage.persisted();
+        }
+        if (!persisted && navigator.storage.persist) {
+          persisted = await navigator.storage.persist();
+        }
+      } catch {
+        persisted = null;
+      }
+      try {
+        const estimate = navigator.storage.estimate ? await navigator.storage.estimate() : null;
+        return {
+          persisted,
+          usageBytes: estimate?.usage || 0,
+          quotaBytes: estimate?.quota || 0
+        };
+      } catch {
+        return { persisted, usageBytes: 0, quotaBytes: 0 };
+      }
+    }
+    return { persisted: null, usageBytes: 0, quotaBytes: 0 };
+  }
+
+  return {
+    DB_NAME,
+    DB_VERSION,
+    STORES,
+    uid,
+    normalizeTitle,
+    extractChapterNumber,
+    buildChapterMergeKey,
+    normalizeParagraphBlock,
+    chapterContentSignature,
+    compareChapters,
+    extractIncomingNovels,
+    computeLibraryMerge,
+    openDB,
+    listNovels,
+    getNovel,
+    saveNovel,
+    deleteNovel,
+    listChaptersMeta,
+    getChapter,
+    saveChapter,
+    deleteChapter,
+    listGlossary,
+    upsertTerm,
+    deleteTerm,
+    getProgress,
+    saveChapterScroll,
+    addBookmark,
+    removeBookmark,
+    getSetting,
+    setSetting,
+    mergeLibraryPayload,
+    exportProgressAndSettings,
+    importProgressAndSettings,
+    exportFullLibrary,
+    clearLocalLibrary,
+    getStorageStatus
+  };
+});

@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>私人小說閱讀器</title>
+  <meta name="description" content="純離線本機儲存的私人韓文小說閱讀器 PWA（不含任何小說資料）" />
+  <meta name="theme-color" content="#0B57D0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="小說閱讀器" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-theme="light">
+  <div class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+
+    <!-- Left Sidebar / Mobile Drawer -->
+    <aside id="sidebar" class="sidebar" aria-label="書架與章節目錄">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>私人小說閱讀器</span>
+        </div>
+        <div class="inline-row">
+          <button id="btn-sidebar-import" class="btn btn-sm btn-primary" title="匯入 JSON">📥 匯入</button>
+          <button id="btn-new-novel" class="btn btn-sm btn-secondary" title="新增空小說">＋ 新書</button>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="section-label">我的書架</div>
+        <ul id="novel-list" class="novel-list"></ul>
+      </div>
+
+      <div class="sidebar-section chapters-section">
+        <div class="drawer-subtabs" role="tablist">
+          <button class="drawer-subtab active" data-drawer-tab="chapters">
+            章節目錄 <span id="chapter-count" class="badge">0</span>
+          </button>
+          <button class="drawer-subtab" data-drawer-tab="bookmarks">
+            🔖 書籤 <span id="bookmark-count" class="badge">0</span>
+          </button>
+        </div>
+
+        <div id="drawer-panel-chapters" class="drawer-panel active">
+          <div class="chapter-filter-row">
+            <input id="chapter-search" class="search-input" type="search" placeholder="搜尋話數或標題..." />
+            <button id="btn-sort-chapters" class="btn btn-sm btn-ghost" title="切換正序／倒序">⇅ 正序</button>
+          </div>
+          <ul id="chapter-list" class="chapter-list"></ul>
+        </div>
+
+        <div id="drawer-panel-bookmarks" class="drawer-panel">
+          <ul id="bookmark-list" class="chapter-list"></ul>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btn-open-settings" class="btn btn-ghost btn-full">⚙️ 設定、匯入與備份</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <header id="topbar" class="topbar">
+        <div class="topbar-left">
+          <button id="btn-toggle-sidebar" class="icon-btn" aria-label="開啟目錄" title="收合／展開目錄">☰</button>
+          <div class="current-novel-meta">
+            <h1 id="active-novel-title">空白書庫</h1>
+            <span id="active-chapter-subtitle" class="subtitle">尚未匯入任何小說，請匯入本機 JSON 檔</span>
+          </div>
+        </div>
+
+        <nav class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="reader">📖 閱讀</button>
+          <button class="tab-btn" data-tab="glossary">🗂️ 詞彙</button>
+          <button class="tab-btn" data-tab="import">✨ 翻譯</button>
+        </nav>
+
+        <div class="topbar-right">
+          <button id="btn-topbar-import" class="icon-btn" title="匯入 JSON（增量合併）" aria-label="匯入 JSON">📥</button>
+          <button id="btn-theme-toggle" class="icon-btn" title="切換淺色／深色模式" aria-label="切換深淺色">🌙</button>
+        </div>
+      </header>
+
+      <!-- Tab 1: Reader -->
+      <section id="tab-reader" class="tab-panel active">
+        <div class="reader-toolbar">
+          <div class="toolbar-group">
+            <label class="select-wrap">
+              <span>模式</span>
+              <select id="reading-mode">
+                <option value="tap">純中文（點段落看原文）</option>
+                <option value="bilingual">韓中逐段並排</option>
+                <option value="zh-only">純中文沉浸</option>
+              </select>
+            </label>
+          </div>
+          <div class="toolbar-group">
+            <button id="btn-font-dec" class="btn btn-sm btn-ghost" title="縮小字體">A-</button>
+            <span id="font-size-label" class="toolbar-label">18px</span>
+            <button id="btn-font-inc" class="btn btn-sm btn-ghost" title="放大字體">A+</button>
+            <button id="btn-open-typo" class="btn btn-sm btn-ghost" title="排版詳細設定">Aa 排版</button>
+            <button id="btn-add-bookmark" class="btn btn-sm btn-ghost" title="加入目前位置書籤">🔖 書籤</button>
+            <button id="btn-quick-term" class="btn btn-sm btn-secondary">＋ 詞彙</button>
+          </div>
+        </div>
+
+        <article id="reader-content" class="reader-paper">
+          <div class="empty-state">
+            <div class="empty-icon">📚</div>
+            <h2>歡迎使用離線私人小說閱讀器</h2>
+            <p>這是一個<strong>純空殼 PWA</strong>，不包含任何預載小說資料。所有章節、詞彙表與閱讀進度都安全儲存在你手機本機的 IndexedDB 中。</p>
+            <div class="empty-actions">
+              <button id="btn-empty-import-json" class="btn btn-primary btn-lg">📥 匯入小說 JSON 檔（支援增量合併）</button>
+              <button id="btn-empty-go-import" class="btn btn-secondary">✨ 手動匯入／翻譯單話</button>
+            </div>
+            <div class="empty-guide">
+              <p class="hint"><strong>iPhone / iPad 快速匯入提示：</strong>把電腦匯出的 JSON 檔放到 Google Drive 同步資料夾，在手機開啟「檔案」App 或瀏覽器選檔匯入；加到主畫面後即可完全離線閱讀。</p>
+            </div>
+          </div>
+        </article>
+
+        <div id="reader-footer-nav" class="reader-nav hidden">
+          <button id="btn-prev-chapter" class="btn btn-secondary">← 上一章</button>
+          <span id="reader-progress" class="muted"></span>
+          <button id="btn-next-chapter" class="btn btn-secondary">下一章 →</button>
+        </div>
+      </section>
+
+      <!-- Tab 2: Glossary & Novel Settings -->
+      <section id="tab-glossary" class="tab-panel">
+        <div class="panel-container">
+          <div class="card">
+            <div class="card-header">
+              <h2>小說設定與文風大腦</h2>
+              <button id="btn-save-novel-meta" class="btn btn-sm btn-primary">儲存設定</button>
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="meta-title">小說名稱</label>
+                <input id="meta-title" type="text" placeholder="輸入小說中文或韓文書名" />
+              </div>
+              <div class="form-field">
+                <label for="meta-genre">文風與譯筆要求</label>
+                <input id="meta-genre" type="text" placeholder="例如：台灣繁體小說文筆、保留敬語層次" />
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="meta-summary">前情提要（翻新章時提供給 AI 參考）</label>
+              <textarea id="meta-summary" rows="3" placeholder="可簡短記下目前劇情進度與人物關係..."></textarea>
+            </div>
+            <div class="actions-right">
+              <button id="btn-delete-novel" class="btn btn-sm btn-danger-ghost">刪除此部小說</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>專屬詞彙表（人名、稱謂、專有名詞）</h2>
+              <input id="glossary-search" class="search-input" type="search" placeholder="搜尋韓文或中文..." />
+            </div>
+
+            <div class="add-term-row">
+              <input id="term-ko" type="text" placeholder="韓文原文" />
+              <input id="term-zh" type="text" placeholder="固定中文譯名" />
+              <input id="term-note" type="text" placeholder="備註（角色／語氣）" />
+              <button id="btn-add-term" class="btn btn-primary">新增</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="glossary-table">
+                <thead>
+                  <tr>
+                    <th>韓文原文</th>
+                    <th>固定中文譯名</th>
+                    <th>備註</th>
+                    <th style="width: 72px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="glossary-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Import & Translate -->
+      <section id="tab-import" class="tab-panel">
+        <div class="panel-container">
+          <div class="card">
+            <div class="card-header">
+              <h2>1. 章節資訊與原文（支援列印 PDF、截圖或純文字）</h2>
+              <span id="import-stats" class="muted">0 段文字</span>
+            </div>
+
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="import-novel-select">歸屬小說</label>
+                <div class="inline-row">
+                  <select id="import-novel-select"></select>
+                  <button id="btn-quick-new-novel" class="btn btn-sm btn-secondary">＋ 新建</button>
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="import-chapter-title">章節標題</label>
+                <input id="import-chapter-title" type="text" placeholder="例如：第 1 話 或 001話" />
+              </div>
+            </div>
+
+            <div class="form-field">
+              <div class="inline-between">
+                <label>📄 PDF／📸 截圖匯入</label>
+                <button id="btn-clear-images" class="btn btn-sm btn-danger-ghost hidden">清空檔案</button>
+              </div>
+              <div id="image-dropzone" class="dropzone">
+                <span>點此選擇 PDF 或截圖，也可直接拖曳／貼上圖片</span>
+                <input id="input-image-files" type="file" accept="application/pdf,image/*" multiple hidden />
+              </div>
+              <div id="image-preview-grid" class="image-grid hidden"></div>
+            </div>
+
+            <div class="form-field">
+              <label for="import-ko-text">或貼上韓文純文字（若已放 PDF／截圖可留空）</label>
+              <textarea id="import-ko-text" rows="5" placeholder="如果有韓文純文字可直接貼在這裡..."></textarea>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>2. 選擇翻譯方式</h2>
+              <span id="api-status-pill" class="pill">未設定 API Key</span>
+            </div>
+
+            <div class="translate-block">
+              <div class="block-head">
+                <div>
+                  <h3>方式 A：Gemini API 一鍵精翻（保留原版排版）</h3>
+                  <p class="muted">自動帶入詞彙表與前情提要，保留右對齊、黑框系統盒、螢光警示與空行節奏。</p>
+                </div>
+                <button id="btn-auto-translate" class="btn btn-primary">✨ 開始自動翻譯</button>
+              </div>
+              <div id="translate-progress" class="progress-box hidden"></div>
+            </div>
+
+            <div id="new-terms-box" class="new-terms-box hidden">
+              <div class="card-header">
+                <h3>✨ AI 偵測到新名詞／角色（勾選加入詞彙表）</h3>
+                <button id="btn-save-selected-terms" class="btn btn-sm btn-primary">加入所選詞彙</button>
+              </div>
+              <div id="new-terms-list" class="terms-chip-list"></div>
+            </div>
+
+            <div class="translate-block manual-block">
+              <div class="block-head">
+                <div>
+                  <h3>方式 B：免 API Key 打包模式（貼回 JSON 或純中文）</h3>
+                  <p class="muted">複製含詞彙表與排版規則的指令至外部 AI 翻譯後，將回傳的 JSON 貼回下方存檔。</p>
+                </div>
+                <button id="btn-copy-prompt" class="btn btn-secondary">📋 複製翻譯指令</button>
+              </div>
+
+              <div class="form-field" style="margin-top: 12px;">
+                <label for="import-zh-text">貼上譯文（支援原版排版 JSON 或純中文段落）</label>
+                <textarea id="import-zh-text" rows="6" placeholder="將翻譯好的 JSON 或中文貼在這裡，再點下方儲存..."></textarea>
+              </div>
+              <div class="actions-right">
+                <button id="btn-save-manual" class="btn btn-primary">💾 儲存為本章並閱讀</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile One-Handed Bottom Navigation Bar -->
+    <nav id="mobile-bottom-bar" class="mobile-bottom-bar" aria-label="單手閱讀工具列">
+      <button id="mob-prev-chapter" class="mob-bar-btn" aria-label="上一章">
+        <span class="mob-bar-ico">←</span>
+        <span class="mob-bar-lbl">上一章</span>
+      </button>
+      <button id="mob-open-drawer" class="mob-bar-btn" aria-label="目錄與書籤">
+        <span class="mob-bar-ico">📑</span>
+        <span class="mob-bar-lbl">目錄</span>
+      </button>
+      <button id="mob-open-typo" class="mob-bar-btn" aria-label="閱讀排版設定">
+        <span class="mob-bar-ico">Aa</span>
+        <span class="mob-bar-lbl">排版</span>
+      </button>
+      <button id="mob-add-bookmark" class="mob-bar-btn" aria-label="加入書籤">
+        <span class="mob-bar-ico">🔖</span>
+        <span class="mob-bar-lbl">書籤</span>
+      </button>
+      <button id="mob-next-chapter" class="mob-bar-btn" aria-label="下一章">
+        <span class="mob-bar-ico">→</span>
+        <span class="mob-bar-lbl">下一章</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Typography Bottom Sheet -->
+  <div id="typo-sheet-backdrop" class="modal-backdrop sheet-backdrop hidden">
+    <div id="typo-sheet" class="bottom-sheet" role="dialog" aria-label="排版與閱讀設定">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h2>Aa 閱讀排版設定</h2>
+        <button id="btn-close-typo" class="icon-btn" aria-label="關閉排版設定">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>字體大小</span>
+            <strong id="sheet-font-val">18px</strong>
+          </div>
+          <div class="typo-control-row">
+            <button id="sheet-font-dec" class="btn btn-sm btn-secondary">A-</button>
+            <input id="sheet-font-range" type="range" min="14" max="28" step="1" value="18" />
+            <button id="sheet-font-inc" class="btn btn-sm btn-secondary">A+</button>
+          </div>
+        </div>
+
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>行距</span>
+            <strong id="sheet-lh-val">1.95</strong>
+          </div>
+          <div class="typo-control-row">
+            <span class="muted">緊密</span>
+            <input id="sheet-lh-range" type="range" min="1.5" max="2.3" step="0.05" value="1.95" />
+            <span class="muted">寬鬆</span>
+          </div>
+        </div>
+
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>左右邊距</span>
+            <strong id="sheet-pad-val">18px</strong>
+          </div>
+          <div class="typo-control-row">
+            <span class="muted">窄</span>
+            <input id="sheet-pad-range" type="range" min="8" max="36" step="2" value="18" />
+            <span class="muted">寬</span>
+          </div>
+        </div>
+
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>韓文對照模式</span>
+          </div>
+          <select id="sheet-reading-mode">
+            <option value="tap">純中文（點段落看原文）</option>
+            <option value="bilingual">韓中逐段並排</option>
+            <option value="zh-only">純中文沉浸</option>
+          </select>
+        </div>
+
+        <div class="typo-actions-row">
+          <button id="sheet-theme-toggle" class="btn btn-secondary">🌙 切換深淺色</button>
+          <button id="sheet-quick-term" class="btn btn-secondary">＋ 快速加詞彙</button>
+          <button id="sheet-reset-typo" class="btn btn-ghost">重設預設</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Backup Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-scroll">
+      <div class="modal-header">
+        <h2>⚙️ 本機書櫃、匯入與備份設定</h2>
+        <button id="btn-close-settings" class="icon-btn" aria-label="關閉設定">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Section 1: Library JSON Merge -->
+        <div class="backup-box first-box">
+          <div class="inline-between">
+            <h3>📥 本機書櫃匯入（增量合併 Merge）</h3>
+            <span id="storage-status-pill" class="pill">IndexedDB</span>
+          </div>
+          <p class="hint">依小說與章節編號自動合併：只新增或更新變動章節，不會覆蓋現有閱讀進度、書籤與未變動章節。</p>
+          <div class="inline-row wrap-row" style="margin-top: 10px;">
+            <button id="btn-import-library-merge" class="btn btn-primary">⬆️ 選擇小說 JSON 匯入合併</button>
+            <button id="btn-export-full-json" class="btn btn-secondary">⬇️ 匯出完整書庫 JSON</button>
+          </div>
+          <p id="storage-usage-text" class="hint" style="margin-top: 8px;"></p>
+        </div>
+
+        <!-- Section 2: Lightweight Progress Backup -->
+        <div class="backup-box">
+          <h3>🔖 輕量級進度與設定備份（不含正文）</h3>
+          <p class="hint">僅匯出／還原閱讀進度、每話捲動百分比、書籤與排版設定（檔案極小，適合跨手機快速轉移）。</p>
+          <div class="inline-row wrap-row" style="margin-top: 10px;">
+            <button id="btn-export-progress" class="btn btn-secondary">⬇️ 匯出閱讀進度 JSON</button>
+            <button id="btn-import-progress" class="btn btn-secondary">⬆️ 匯入閱讀進度</button>
+          </div>
+        </div>
+
+        <!-- Section 3: Phase 2 Cloud Sync Placeholder -->
+        <div class="backup-box cloud-placeholder-box">
+          <div class="inline-between">
+            <h3>☁️ 私人雲端同步（Google Drive / GAS）</h3>
+            <span class="pill">第二階段預留，本階段純離線</span>
+          </div>
+          <p class="hint">預留未來串接私人 Google Apps Script (GAS) 同步端點之設定欄位，目前不對外連線。</p>
+          <div class="form-field" style="margin-top: 8px; margin-bottom: 0;">
+            <label for="setting-gas-url">GAS Web App URL（第二階段啟用）</label>
+            <input id="setting-gas-url" type="url" placeholder="https://script.google.com/macros/s/...（第二階段開放設定）" disabled />
+          </div>
+        </div>
+
+        <!-- Section 4: Optional Local Gemini API -->
+        <div class="backup-box">
+          <h3>✨ 單話精翻 API 設定（選用・僅存本機）</h3>
+          <div class="form-field" style="margin-top: 8px;">
+            <label for="setting-api-key">Gemini API Key</label>
+            <input id="setting-api-key" type="password" placeholder="貼上個人 API Key（僅存於本機 IndexedDB，不會上傳）" />
+          </div>
+          <div class="form-field" style="margin-bottom: 0;">
+            <label for="setting-model">Gemini 模型</label>
+            <select id="setting-model">
+              <option value="gemini-2.5-flash">gemini-2.5-flash（推薦：速度快、省額度）</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro（文筆細膩）</option>
+              <option value="gemini-2.0-flash">gemini-2.0-flash（輕量備用）</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Section 5: Danger Zone -->
+        <div class="backup-box danger-box">
+          <h3>🗑️ 危險操作</h3>
+          <p class="hint">清除本機 IndexedDB 中的所有小說正文、詞彙表、書籤與閱讀進度（需要二次確認）。</p>
+          <div style="margin-top: 10px;">
+            <button id="btn-open-clear-confirm" class="btn btn-danger-ghost">清空本機書庫...</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-save-settings" class="btn btn-primary">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Secondary Confirmation Modal for Clearing Library -->
+  <div id="clear-confirm-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>⚠️ 二次確認：清空本機書庫</h2>
+        <button id="btn-close-clear-confirm" class="icon-btn" aria-label="取消">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint" style="font-size: 13.5px; color: var(--text);">
+          此動作會永久刪除本機瀏覽器內的所有小說、章節正文、詞彙表、書籤與閱讀進度，且<strong>無法復原</strong>（已備份的 JSON 檔不受影響）。
+        </p>
+        <div class="form-field" style="margin-top: 12px; margin-bottom: 0;">
+          <label for="clear-confirm-input">請輸入「清空」兩個字以確認執行：</label>
+          <input id="clear-confirm-input" type="text" placeholder="輸入：清空" autocomplete="off" />
+        </div>
+      </div>
+      <div class="modal-footer" style="gap: 8px;">
+        <button id="btn-cancel-clear" class="btn btn-secondary">取消</button>
+        <button id="btn-confirm-clear" class="btn btn-danger" disabled>確認清空全部資料</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Merge Result Summary Modal -->
+  <div id="import-summary-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>✅ 增量匯入結果摘要</h2>
+        <button id="btn-close-import-summary" class="icon-btn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="import-summary-body" class="summary-grid"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-done-import-summary" class="btn btn-primary">開始閱讀</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Add Term Modal (from Reader) -->
+  <div id="quick-term-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>＋ 快速加入詞彙表</h2>
+        <button id="btn-close-quick-term" class="icon-btn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label for="qt-ko">韓文原文</label>
+          <input id="qt-ko" type="text" placeholder="輸入韓文專有名詞或稱謂" />
+        </div>
+        <div class="form-field">
+          <label for="qt-zh">固定中文譯名</label>
+          <input id="qt-zh" type="text" placeholder="輸入固定中文譯名" />
+        </div>
+        <div class="form-field">
+          <label for="qt-note">備註（選填）</label>
+          <input id="qt-note" type="text" placeholder="例如：角色關係或語氣提醒" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-save-quick-term" class="btn btn-primary">加入詞彙表</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden File Inputs -->
+  <input id="input-import-library" type="file" accept=".json,application/json" hidden />
+  <input id="input-import-progress" type="file" accept=".json,application/json" hidden />
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./db.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

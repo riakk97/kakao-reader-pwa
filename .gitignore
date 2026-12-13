@@ -1,0 +1,35 @@
+# 封鎖所有 JSON，僅白名單放行 PWA manifest.json
+*.json
+!manifest.json
+
+# 封鎖所有小說原始檔、電子書、文件與壓縮包
+*.pdf
+*.txt
+*.epub
+*.EPUB
+*.mobi
+*.azw3
+*.doc
+*.docx
+*.zip
+*.rar
+*.7z
+
+# 封鎖一般圖片與截圖，僅白名單放行 PWA 圖示
+*.jpg
+*.jpeg
+*.webp
+*.png
+!icons/icon-192.png
+!icons/icon-512.png
+!icons/apple-touch-icon.png
+
+# 封鎖本機備份、暫存與系統垃圾檔
+*backup*
+*export*
+*預載*
+*匯入*
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
