@@ -141,28 +141,34 @@
           </div>
         </div>
 
-        <article id="reader-content" class="reader-paper">
-          <div class="empty-state">
-            <div class="empty-icon">
-              <svg class="ui-ico ui-ico-xl" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/></svg>
-            </div>
-            <h2>歡迎使用離線私人小說閱讀器</h2>
-            <p>這是一個<strong>純空殼 PWA</strong>，不包含任何預載小說資料。所有章節、詞彙表與閱讀進度都安全儲存在你手機本機的 IndexedDB 中。</p>
-            <div class="empty-actions">
-              <button id="btn-empty-import-json" class="btn btn-primary btn-lg">
-                <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-                <span>匯入小說 JSON 檔（支援增量合併）</span>
-              </button>
-              <button id="btn-empty-go-import" class="btn btn-secondary">
-                <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
-                <span>手動匯入／翻譯單話</span>
-              </button>
-            </div>
-            <div class="empty-guide">
-              <p class="hint"><strong>iPhone / iPad 快速匯入提示：</strong>把電腦匯出的 JSON 檔放到 Google Drive 同步資料夾，在手機開啟「檔案」App 或瀏覽器選檔匯入；加到主畫面後即可完全離線閱讀。</p>
-            </div>
+        <div id="reader-viewport" class="reader-viewport">
+          <div id="reader-pager-track" class="reader-pager-track">
+            <article id="reader-content" class="reader-paper">
+              <div class="empty-state">
+                <div class="empty-icon">
+                  <svg class="ui-ico ui-ico-xl" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/></svg>
+                </div>
+                <h2>歡迎使用離線私人小說閱讀器</h2>
+                <p>這是一個<strong>純空殼 PWA</strong>，不包含任何預載小說資料。所有章節、詞彙表與閱讀進度都安全儲存在你手機本機的 IndexedDB 中。</p>
+                <div class="empty-actions">
+                  <button id="btn-empty-import-json" class="btn btn-primary btn-lg">
+                    <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                    <span>匯入小說 JSON 檔（支援增量合併）</span>
+                  </button>
+                  <button id="btn-empty-go-import" class="btn btn-secondary">
+                    <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+                    <span>手動匯入／翻譯單話</span>
+                  </button>
+                </div>
+                <div class="empty-guide">
+                  <p class="hint"><strong>iPhone / iPad 快速匯入提示：</strong>把電腦匯出的 JSON 檔放到 Google Drive 同步資料夾，在手機開啟「檔案」App 或瀏覽器選檔匯入；加到主畫面後即可完全離線閱讀。</p>
+                </div>
+              </div>
+            </article>
           </div>
-        </article>
+        </div>
+
+        <div id="reader-page-status" class="reader-page-status hidden" aria-live="polite"></div>
 
         <div id="reader-footer-nav" class="reader-nav hidden">
           <button id="btn-prev-chapter" class="btn btn-secondary">
@@ -378,6 +384,22 @@
         </button>
       </div>
       <div class="sheet-body">
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>閱讀方式</span>
+          </div>
+          <div class="segmented-control" role="group" aria-label="閱讀方式">
+            <button id="btn-layout-paged" class="seg-btn active" type="button" data-layout="paged">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/></svg>
+              <span>左右翻頁</span>
+            </button>
+            <button id="btn-layout-scroll" class="seg-btn" type="button" data-layout="scroll">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/></svg>
+              <span>上下捲動</span>
+            </button>
+          </div>
+        </div>
+
         <div class="typo-row">
           <div class="typo-label-row">
             <span>字體大小</span>

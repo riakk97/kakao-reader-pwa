@@ -466,6 +466,15 @@ body {
   color: var(--text-secondary);
 }
 
+.reader-viewport,
+.reader-pager-track {
+  display: block;
+}
+
+.reader-page-status {
+  display: none;
+}
+
 .reader-paper {
   max-width: 780px;
   width: 100%;
@@ -477,6 +486,147 @@ body {
   box-shadow: var(--shadow);
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* Horizontal Paginated E-Book Mode (CSS Multi-Column) */
+#tab-reader.active.paged-mode {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0 !important;
+  background: var(--surface);
+}
+
+#tab-reader.paged-mode #reader-footer-nav {
+  display: none !important;
+}
+
+#tab-reader.paged-mode .reader-viewport {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  overflow: hidden;
+  padding: 20px var(--reader-pad-x, 42px) 14px;
+  position: relative;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#tab-reader.paged-mode .reader-pager-track {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+#tab-reader.paged-mode .reader-paper {
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  max-width: none;
+  height: 100%;
+  box-sizing: border-box;
+  column-fill: auto;
+  -webkit-column-fill: auto;
+  will-change: transform;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#tab-reader.paged-mode .reader-paper.dragging,
+#tab-reader.paged-mode .reader-paper.no-anim {
+  transition: none !important;
+}
+
+#tab-reader.paged-mode .chapter-heading {
+  break-after: avoid;
+  -webkit-column-break-after: avoid;
+  margin-top: 2px;
+}
+
+#tab-reader.paged-mode .chapter-meta-bar {
+  break-after: avoid;
+  -webkit-column-break-after: avoid;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+}
+
+#tab-reader.paged-mode .para-block {
+  break-inside: auto;
+  -webkit-column-break-inside: auto;
+  orphans: 2;
+  widows: 2;
+  margin-bottom: 8px;
+  padding: 2px 2px;
+}
+
+#tab-reader.paged-mode .para-block:last-of-type {
+  margin-bottom: 0;
+}
+
+#tab-reader.paged-mode .para-block.block-box {
+  break-inside: auto;
+  -webkit-column-break-inside: auto;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  margin: 14px 0;
+  padding: 12px 14px;
+}
+
+#tab-reader.paged-mode .para-block.block-blank {
+  height: 16px;
+}
+
+#reader-end-sentinel {
+  display: inline-block;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+#tab-reader.paged-mode .reader-page-status {
+  flex-shrink: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  letter-spacing: 0.03em;
+  user-select: none;
+}
+
+.para-ko-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 5px;
+  vertical-align: middle;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.para-ko-btn:hover,
+.para-ko-btn.active {
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  opacity: 1;
 }
 
 .chapter-heading {
@@ -1313,6 +1463,37 @@ textarea {
   padding-top: 4px;
 }
 
+.segmented-control {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: var(--bg-subtle);
+  padding: 4px;
+  border-radius: 9999px;
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 8px 12px;
+  border-radius: 9999px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.14s ease;
+}
+
+.seg-btn.active {
+  background: var(--active-pill-bg);
+  color: var(--active-pill-text);
+}
+
 /* Summary Grid */
 .summary-grid {
   display: grid;
@@ -1447,6 +1628,21 @@ textarea {
     box-shadow: none;
     padding: 18px var(--reader-pad-x, 18px) 28px;
     height: auto;
+  }
+
+  #tab-reader.paged-mode .reader-viewport {
+    padding: 14px var(--reader-pad-x, 18px) 10px;
+  }
+
+  #tab-reader.paged-mode .reader-page-status {
+    margin-bottom: calc(59px + var(--safe-bottom));
+    transition: margin-bottom 0.2s ease;
+  }
+
+  body.immersive-active #tab-reader.paged-mode .reader-page-status {
+    margin-bottom: 0;
+    padding-bottom: var(--safe-bottom);
+    height: calc(30px + var(--safe-bottom));
   }
 
   .reader-nav {

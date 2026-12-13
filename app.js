@@ -10,6 +10,7 @@
     lineHeight: 1.95,
     padX: 18,
     readingMode: 'tap',
+    readingLayout: 'paged',
     sortDesc: false,
     activeNovelId: null
   };
@@ -30,6 +31,14 @@
   let currentDrawerTab = 'chapters';
   let immersiveMode = false;
   let scrollSaveTimer = null;
+  let resizeTimer = null;
+  let pageState = {
+    currentPage: 0,
+    totalPages: 1,
+    colWidth: 0,
+    colGap: 24,
+    stride: 0
+  };
 
   const el = {
     sidebar: document.getElementById('sidebar'),
@@ -45,8 +54,13 @@
     activeNovelTitle: document.getElementById('active-novel-title'),
     activeChapterSubtitle: document.getElementById('active-chapter-subtitle'),
     tabReader: document.getElementById('tab-reader'),
+    readerViewport: document.getElementById('reader-viewport'),
+    readerPagerTrack: document.getElementById('reader-pager-track'),
     readerContent: document.getElementById('reader-content'),
+    readerPageStatus: document.getElementById('reader-page-status'),
     readerFooterNav: document.getElementById('reader-footer-nav'),
+    btnLayoutPaged: document.getElementById('btn-layout-paged'),
+    btnLayoutScroll: document.getElementById('btn-layout-scroll'),
     readerProgress: document.getElementById('reader-progress'),
     btnPrevChapter: document.getElementById('btn-prev-chapter'),
     btnNextChapter: document.getElementById('btn-next-chapter'),
@@ -192,6 +206,7 @@
     el.sheetPadRange.value = String(uiSettings.padX);
     el.sheetReadingMode.value = uiSettings.readingMode;
     el.btnSortChapters.innerHTML = `${iconSvg('sort', 'ui-ico-sm')}<span>${uiSettings.sortDesc ? '倒序' : '正序'}</span>`;
+    applyPagedModeClass();
 
     if (aiSettings.apiKey && aiSettings.apiKey.trim()) {
       el.apiStatusPill.textContent = `已設定 API Key（${aiSettings.model}）`;
@@ -238,11 +253,145 @@
     }
   }
 
+  function isPagedMode() {
+    return uiSettings.readingLayout !== 'scroll' && Boolean(activeNovel && activeChapter);
+  }
+
+  function applyPagedModeClass() {
+    const paged = isPagedMode();
+    el.tabReader.classList.toggle('paged-mode', paged);
+    el.readerPageStatus.classList.toggle('hidden', !paged);
+    if (el.btnLayoutPaged) el.btnLayoutPaged.classList.toggle('active', uiSettings.readingLayout !== 'scroll');
+    if (el.btnLayoutScroll) el.btnLayoutScroll.classList.toggle('active', uiSettings.readingLayout === 'scroll');
+
+    if (!paged) {
+      el.readerContent.style.width = '';
+      el.readerContent.style.height = '';
+      el.readerContent.style.columnWidth = '';
+      el.readerContent.style.columnGap = '';
+      el.readerContent.style.transform = '';
+      el.readerContent.classList.remove('dragging', 'no-anim');
+    }
+  }
+
+  function updatePageStatusText() {
+    if (!isPagedMode()) return;
+    const chIdx = chaptersMeta.findIndex((c) => c.key === activeChapter?.key);
+    const chPart = chIdx >= 0 ? `第 ${chIdx + 1} / ${chaptersMeta.length} 話` : '';
+    const pgPart = `第 ${pageState.currentPage + 1} / ${pageState.totalPages} 頁`;
+    el.readerPageStatus.textContent = chPart ? `${chPart} · ${pgPart}` : pgPart;
+  }
+
+  function goToPage(pageIdx, { animate = true, save = true } = {}) {
+    if (!isPagedMode()) return;
+    const maxPage = Math.max(0, pageState.totalPages - 1);
+    const clamped = Math.max(0, Math.min(maxPage, Number(pageIdx) || 0));
+    pageState.currentPage = clamped;
+    el.readerContent.classList.remove('dragging');
+    el.readerContent.classList.toggle('no-anim', !animate);
+    el.readerContent.style.transform = `translate3d(${-clamped * pageState.stride}px, 0, 0)`;
+    updatePageStatusText();
+    if (save) {
+      scheduleSaveScroll();
+    }
+  }
+
+  function recalcPagination({ targetPage = null, preserveRatio = false, animate = false } = {}) {
+    applyPagedModeClass();
+    if (!isPagedMode()) return;
+    if (!el.tabReader.classList.contains('active')) return;
+
+    const prevRatio = pageState.totalPages > 1 ? pageState.currentPage / (pageState.totalPages - 1) : 0;
+    const track = el.readerPagerTrack;
+    const W = Math.max(200, Math.floor(track.clientWidth));
+    const H = Math.max(200, Math.floor(track.clientHeight));
+    const G = Math.max(16, Math.round(uiSettings.padX * 2));
+    const stride = W + G;
+
+    el.readerContent.classList.add('no-anim');
+    el.readerContent.style.width = `${W}px`;
+    el.readerContent.style.height = `${H}px`;
+    el.readerContent.style.columnWidth = `${W}px`;
+    el.readerContent.style.columnGap = `${G}px`;
+
+    // Measure populated columns accurately without trailing phantom column
+    const contentRect = el.readerContent.getBoundingClientRect();
+    const byScroll = Math.max(1, Math.round((el.readerContent.scrollWidth + G) / stride));
+    const visibleBlocks = el.readerContent.querySelectorAll('.para-block:not(.block-blank)');
+    const lastBlock = visibleBlocks.length ? visibleBlocks[visibleBlocks.length - 1] : null;
+    let totalPages = byScroll;
+    if (lastBlock) {
+      const lastRight = lastBlock.getBoundingClientRect().right - contentRect.left;
+      const byLast = lastRight > 0 ? Math.max(1, Math.ceil((lastRight - 2) / stride)) : 1;
+      totalPages = Math.max(1, Math.min(byScroll, byLast));
+    }
+
+    pageState = {
+      currentPage: 0,
+      totalPages,
+      colWidth: W,
+      colGap: G,
+      stride
+    };
+
+    let nextPage = 0;
+    if (targetPage === 'first') {
+      nextPage = 0;
+    } else if (targetPage === 'last') {
+      nextPage = totalPages - 1;
+    } else if (typeof targetPage === 'number' && Number.isFinite(targetPage)) {
+      nextPage = targetPage;
+    } else if (preserveRatio) {
+      nextPage = Math.round(prevRatio * Math.max(0, totalPages - 1));
+    } else {
+      const saved = activeProgress?.scrollMap?.[activeChapter.key];
+      if (saved && typeof saved.pageIndex === 'number' && saved.totalPages === totalPages) {
+        nextPage = saved.pageIndex;
+      } else if (saved && saved.percent > 0.01) {
+        nextPage = Math.round(saved.percent * Math.max(0, totalPages - 1));
+      }
+    }
+
+    goToPage(nextPage, { animate, save: false });
+  }
+
+  async function nextPage() {
+    if (!isPagedMode()) return;
+    if (pageState.currentPage < pageState.totalPages - 1) {
+      goToPage(pageState.currentPage + 1, { animate: true, save: true });
+      return;
+    }
+    const idx = chaptersMeta.findIndex((c) => c.key === activeChapter.key);
+    if (idx >= 0 && idx < chaptersMeta.length - 1) {
+      await openChapterByKey(chaptersMeta[idx + 1].key, { targetPage: 'first' });
+    } else {
+      showToast('已經是最後一話最後一頁');
+    }
+  }
+
+  async function prevPage() {
+    if (!isPagedMode()) return;
+    if (pageState.currentPage > 0) {
+      goToPage(pageState.currentPage - 1, { animate: true, save: true });
+      return;
+    }
+    const idx = chaptersMeta.findIndex((c) => c.key === activeChapter.key);
+    if (idx > 0) {
+      await openChapterByKey(chaptersMeta[idx - 1].key, { targetPage: 'last' });
+    } else {
+      showToast('已經是第一話第一頁');
+    }
+  }
+
   function setImmersive(flag) {
     if (!isMobileViewport()) return;
     immersiveMode = flag;
+    document.body.classList.toggle('immersive-active', immersiveMode);
     el.topbar.classList.toggle('immersive-hidden', immersiveMode);
     el.mobBottomBar.classList.toggle('immersive-hidden', immersiveMode);
+    if (isPagedMode()) {
+      requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+    }
   }
 
   function switchTab(tabName) {
@@ -253,6 +402,9 @@
     document.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `tab-${tabName}`);
     });
+    if (tabName === 'reader' && isPagedMode()) {
+      requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+    }
   }
 
   function switchDrawerTab(tabName) {
@@ -265,6 +417,9 @@
   }
 
   function computeCurrentScrollPercent() {
+    if (isPagedMode()) {
+      return pageState.totalPages > 1 ? pageState.currentPage / (pageState.totalPages - 1) : 0;
+    }
     const scroller = el.tabReader;
     const maxScroll = scroller.scrollHeight - scroller.clientHeight;
     if (maxScroll <= 0) return 0;
@@ -274,22 +429,34 @@
   async function saveCurrentScrollNow() {
     if (!activeNovel || !activeChapter) return;
     const percent = computeCurrentScrollPercent();
+    const pageInfo = isPagedMode()
+      ? { pageIndex: pageState.currentPage, totalPages: pageState.totalPages }
+      : null;
     if (!activeProgress) activeProgress = await ReaderDB.getProgress(activeNovel.id);
     activeProgress.lastChapterKey = activeChapter.key;
     activeProgress.lastChapterTitle = activeChapter.title;
     activeProgress.scrollMap = activeProgress.scrollMap || {};
-    activeProgress.scrollMap[activeChapter.key] = { percent, updatedAt: Date.now() };
-    await ReaderDB.saveChapterScroll(activeNovel.id, activeChapter.key, activeChapter.title, percent);
+    activeProgress.scrollMap[activeChapter.key] = {
+      percent,
+      pageIndex: pageInfo ? pageInfo.pageIndex : null,
+      totalPages: pageInfo ? pageInfo.totalPages : null,
+      updatedAt: Date.now()
+    };
+    await ReaderDB.saveChapterScroll(activeNovel.id, activeChapter.key, activeChapter.title, percent, pageInfo);
   }
 
   function scheduleSaveScroll() {
     clearTimeout(scrollSaveTimer);
     scrollSaveTimer = setTimeout(() => {
       saveCurrentScrollNow().catch(() => {});
-    }, 350);
+    }, 260);
   }
 
-  function restoreScrollForChapter(chapterKey) {
+  function restoreScrollForChapter(chapterKey, { targetPage = null } = {}) {
+    if (isPagedMode()) {
+      requestAnimationFrame(() => recalcPagination({ targetPage, preserveRatio: false, animate: false }));
+      return;
+    }
     const saved = activeProgress?.scrollMap?.[chapterKey]?.percent || 0;
     requestAnimationFrame(() => {
       const scroller = el.tabReader;
@@ -342,23 +509,27 @@
     }
   }
 
-  async function openChapterByKey(chapterKey) {
+  async function openChapterByKey(chapterKey, options = {}) {
     if (!activeNovel || !chapterKey) return;
     await saveCurrentScrollNow();
     activeChapter = await ReaderDB.getChapter(chapterKey);
     if (activeChapter) {
+      const existingEntry = activeProgress?.scrollMap?.[activeChapter.key];
       await ReaderDB.saveChapterScroll(
         activeNovel.id,
         activeChapter.key,
         activeChapter.title,
-        activeProgress?.scrollMap?.[activeChapter.key]?.percent || 0
+        existingEntry?.percent || 0,
+        existingEntry && typeof existingEntry.pageIndex === 'number'
+          ? { pageIndex: existingEntry.pageIndex, totalPages: existingEntry.totalPages }
+          : null
       );
       activeProgress = await ReaderDB.getProgress(activeNovel.id);
     }
     renderAll();
     switchTab('reader');
     if (isMobileViewport()) closeDrawer();
-    if (activeChapter) restoreScrollForChapter(activeChapter.key);
+    if (activeChapter) restoreScrollForChapter(activeChapter.key, options);
   }
 
   function renderAll() {
@@ -456,6 +627,19 @@
           if (isMobileViewport()) closeDrawer();
           requestAnimationFrame(() => {
             const paraEl = el.readerContent.querySelector(`.para-block[data-idx="${bm.paragraphIdx}"]`);
+            if (isPagedMode()) {
+              recalcPagination({ targetPage: 'first', animate: false });
+              if (paraEl && pageState.stride > 0) {
+                const cRect = el.readerContent.getBoundingClientRect();
+                const pRect = paraEl.getBoundingClientRect();
+                const targetPg = Math.max(0, Math.floor((pRect.left - cRect.left + 2) / pageState.stride));
+                goToPage(targetPg, { animate: false, save: true });
+              } else {
+                const fallbackPg = Math.round((bm.scrollPercent || 0) * Math.max(0, pageState.totalPages - 1));
+                goToPage(fallbackPg, { animate: false, save: true });
+              }
+              return;
+            }
             if (paraEl) {
               paraEl.scrollIntoView({ block: 'center' });
             } else {
@@ -489,6 +673,7 @@
   }
 
   function renderReader() {
+    applyPagedModeClass();
     if (!activeNovel || !activeChapter) {
       el.readerContent.innerHTML = `
         <div class="empty-state">
@@ -516,6 +701,7 @@
       return;
     }
 
+    const paged = isPagedMode();
     const mode = uiSettings.readingMode;
     const dateStr = activeChapter.createdAt ? new Date(activeChapter.createdAt).toLocaleDateString('zh-TW') : '';
     const sourceLink = activeChapter.sourceUrl
@@ -543,9 +729,11 @@
       }
 
       const showKo = mode === 'bilingual';
-      const tappable = mode === 'tap' && p.ko;
+      const hasKoTap = mode === 'tap' && p.ko;
       const classes = ['para-block'];
-      if (tappable) classes.push('tappable');
+      if (hasKoTap) {
+        classes.push(paged ? 'has-ko' : 'tappable');
+      }
       if (bType === 'box') classes.push('block-box');
       if (bType === 'divider') classes.push('block-divider');
       if (p.align === 'right') classes.push('align-right');
@@ -553,31 +741,55 @@
       if (p.italic) classes.push('is-italic');
       if (p.bold) classes.push('is-bold');
 
+      const inlineKoBtn =
+        paged && hasKoTap
+          ? `<button class="para-ko-btn" type="button" aria-label="展開韓文原文" title="展開／收合韓文原文">${iconSvg('translate', 'ui-ico-sm')}</button>`
+          : '';
+
       html += `
         <div class="${classes.join(' ')}" data-idx="${idx}">
-          <div class="para-zh">${renderRichText(p.zh || p.ko)}</div>
+          <div class="para-zh">${renderRichText(p.zh || p.ko)}${inlineKoBtn}</div>
           ${p.ko && mode !== 'zh-only' ? `<div class="para-ko ${showKo ? '' : 'hidden'}">${renderRichText(p.ko)}</div>` : ''}
         </div>
       `;
     });
 
+    if (paged) {
+      html += '<span id="reader-end-sentinel" aria-hidden="true"></span>';
+    }
+
     el.readerContent.innerHTML = html;
 
     if (mode === 'tap') {
-      el.readerContent.querySelectorAll('.para-block.tappable').forEach((block) => {
-        block.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const koEl = block.querySelector('.para-ko');
-          if (koEl) koEl.classList.toggle('hidden');
+      if (paged) {
+        el.readerContent.querySelectorAll('.para-ko-btn').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const block = btn.closest('.para-block');
+            const koEl = block?.querySelector('.para-ko');
+            if (koEl) {
+              const hiddenNow = koEl.classList.toggle('hidden');
+              btn.classList.toggle('active', !hiddenNow);
+              recalcPagination({ preserveRatio: true, animate: false });
+            }
+          });
         });
-      });
+      } else {
+        el.readerContent.querySelectorAll('.para-block.tappable').forEach((block) => {
+          block.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const koEl = block.querySelector('.para-ko');
+            if (koEl) koEl.classList.toggle('hidden');
+          });
+        });
+      }
     }
 
     const idx = chaptersMeta.findIndex((c) => c.key === activeChapter.key);
     const hasPrev = idx > 0;
     const hasNext = idx >= 0 && idx < chaptersMeta.length - 1;
 
-    el.readerFooterNav.classList.remove('hidden');
+    el.readerFooterNav.classList.toggle('hidden', paged);
     el.btnPrevChapter.disabled = !hasPrev;
     el.btnNextChapter.disabled = !hasNext;
     el.mobPrevChapter.disabled = !hasPrev;
@@ -1127,19 +1339,32 @@ ${glossaryLines}`;
       showToast('請先開啟要標記的章節');
       return;
     }
-    const scroller = el.tabReader;
-    const scrollerTop = scroller.getBoundingClientRect().top;
     const blocks = Array.from(el.readerContent.querySelectorAll('.para-block[data-idx]'));
     let chosenIdx = 0;
     let snippet = '';
-    for (const block of blocks) {
-      const rect = block.getBoundingClientRect();
-      if (rect.bottom >= scrollerTop + 20) {
-        chosenIdx = Number(block.dataset.idx) || 0;
-        snippet = (block.querySelector('.para-zh')?.textContent || '').trim();
-        break;
+
+    if (isPagedMode()) {
+      const trackRect = el.readerPagerTrack.getBoundingClientRect();
+      for (const block of blocks) {
+        const rect = block.getBoundingClientRect();
+        if (rect.right > trackRect.left + 8 && rect.left < trackRect.right - 8 && rect.bottom > trackRect.top + 8) {
+          chosenIdx = Number(block.dataset.idx) || 0;
+          snippet = (block.querySelector('.para-zh')?.textContent || '').trim();
+          break;
+        }
+      }
+    } else {
+      const scrollerTop = el.tabReader.getBoundingClientRect().top;
+      for (const block of blocks) {
+        const rect = block.getBoundingClientRect();
+        if (rect.bottom >= scrollerTop + 20) {
+          chosenIdx = Number(block.dataset.idx) || 0;
+          snippet = (block.querySelector('.para-zh')?.textContent || '').trim();
+          break;
+        }
       }
     }
+
     const percent = computeCurrentScrollPercent();
     await ReaderDB.addBookmark(activeNovel.id, {
       chapterKey: activeChapter.key,
@@ -1173,8 +1398,10 @@ ${glossaryLines}`;
       renderSidebar();
     });
 
-    // Scroll memory
-    el.tabReader.addEventListener('scroll', scheduleSaveScroll, { passive: true });
+    // Scroll memory (when in scroll mode)
+    el.tabReader.addEventListener('scroll', () => {
+      if (!isPagedMode()) scheduleSaveScroll();
+    }, { passive: true });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') saveCurrentScrollNow().catch(() => {});
     });
@@ -1182,12 +1409,165 @@ ${glossaryLines}`;
       saveCurrentScrollNow().catch(() => {});
     });
 
-    // Tap blank/header area in mobile reader toggles immersive bars
-    el.readerContent.addEventListener('click', (e) => {
-      if (!isMobileViewport() || !activeChapter) return;
-      if (e.target.closest('a, button, .para-block.tappable')) return;
-      setImmersive(!immersiveMode);
+    // Paged Mode: Touch swipe, long-press Korean reveal, and tap zones (left 30% / center 40% / right 30%)
+    const gesture = {
+      active: false,
+      startX: 0,
+      startY: 0,
+      startTime: 0,
+      dx: 0,
+      dragging: false,
+      longPressTimer: null,
+      suppressClickUntil: 0
+    };
+
+    const clearLongPress = () => {
+      if (gesture.longPressTimer) {
+        clearTimeout(gesture.longPressTimer);
+        gesture.longPressTimer = null;
+      }
+    };
+
+    el.readerViewport.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!isPagedMode() || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        gesture.active = true;
+        gesture.startX = t.clientX;
+        gesture.startY = t.clientY;
+        gesture.startTime = Date.now();
+        gesture.dx = 0;
+        gesture.dragging = false;
+        clearLongPress();
+
+        if (uiSettings.readingMode === 'tap' && !e.target.closest('.para-ko-btn, a, button')) {
+          const koBlock = e.target.closest('.para-block.has-ko');
+          if (koBlock) {
+            gesture.longPressTimer = setTimeout(() => {
+              const koEl = koBlock.querySelector('.para-ko');
+              if (koEl) {
+                const hiddenNow = koEl.classList.toggle('hidden');
+                const btn = koBlock.querySelector('.para-ko-btn');
+                if (btn) btn.classList.toggle('active', !hiddenNow);
+                gesture.suppressClickUntil = Date.now() + 500;
+                gesture.active = false;
+                if (navigator.vibrate) navigator.vibrate(12);
+                recalcPagination({ preserveRatio: true, animate: false });
+              }
+            }, 450);
+          }
+        }
+      },
+      { passive: true }
+    );
+
+    el.readerViewport.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!gesture.active || !isPagedMode() || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - gesture.startX;
+        const dy = t.clientY - gesture.startY;
+        gesture.dx = dx;
+
+        if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+          clearLongPress();
+        }
+
+        if (!gesture.dragging && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          gesture.dragging = true;
+          el.readerContent.classList.add('dragging');
+        }
+
+        if (gesture.dragging) {
+          e.preventDefault();
+          const atEdge =
+            (pageState.currentPage === 0 && dx > 0) ||
+            (pageState.currentPage >= pageState.totalPages - 1 && dx < 0);
+          const offset = atEdge ? dx * 0.3 : dx;
+          el.readerContent.style.transform = `translate3d(${-pageState.currentPage * pageState.stride + offset}px, 0, 0)`;
+        }
+      },
+      { passive: false }
+    );
+
+    const finishSwipe = () => {
+      clearLongPress();
+      if (!gesture.active) return;
+      gesture.active = false;
+      if (!gesture.dragging) return;
+      gesture.dragging = false;
+      el.readerContent.classList.remove('dragging');
+      gesture.suppressClickUntil = Date.now() + 350;
+
+      const elapsed = Date.now() - gesture.startTime;
+      const dx = gesture.dx;
+      const threshold = Math.min(72, Math.max(36, pageState.colWidth * 0.14));
+      if (dx < -threshold || (dx < -22 && elapsed < 260)) {
+        nextPage();
+      } else if (dx > threshold || (dx > 22 && elapsed < 260)) {
+        prevPage();
+      } else {
+        goToPage(pageState.currentPage, { animate: true, save: false });
+      }
+    };
+
+    el.readerViewport.addEventListener('touchend', finishSwipe, { passive: true });
+    el.readerViewport.addEventListener('touchcancel', finishSwipe, { passive: true });
+
+    el.readerViewport.addEventListener('click', (e) => {
+      if (!activeChapter) return;
+      if (Date.now() < gesture.suppressClickUntil) return;
+      if (e.target.closest('a, button, .para-ko-btn')) return;
+
+      if (!isPagedMode()) {
+        if (!isMobileViewport() || e.target.closest('.para-block.tappable')) return;
+        setImmersive(!immersiveMode);
+        return;
+      }
+
+      const rect = el.readerViewport.getBoundingClientRect();
+      const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      if (relX <= 0.30) {
+        prevPage();
+      } else if (relX >= 0.70) {
+        nextPage();
+      } else {
+        setImmersive(!immersiveMode);
+      }
     });
+
+    // Keyboard pagination on desktop
+    window.addEventListener('keydown', (e) => {
+      if (!isPagedMode() || !el.tabReader.classList.contains('active')) return;
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        nextPage();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        prevPage();
+      }
+    });
+
+    // Reading Layout Toggle (Paged vs Scroll)
+    const setReadingLayout = async (layout) => {
+      const next = layout === 'scroll' ? 'scroll' : 'paged';
+      if (uiSettings.readingLayout === next) return;
+      await saveCurrentScrollNow();
+      uiSettings.readingLayout = next;
+      if (next === 'scroll') setImmersive(false);
+      await persistUiSettings();
+      renderReader();
+      if (activeChapter) {
+        restoreScrollForChapter(activeChapter.key);
+      }
+      showToast(next === 'paged' ? '已切換為左右翻頁模式' : '已切換為上下捲動模式');
+    };
+    el.btnLayoutPaged?.addEventListener('click', () => setReadingLayout('paged'));
+    el.btnLayoutScroll?.addEventListener('click', () => setReadingLayout('scroll'));
 
     // Theme & reading controls
     const toggleTheme = async () => {
@@ -1201,6 +1581,9 @@ ${glossaryLines}`;
       uiSettings.readingMode = val;
       await persistUiSettings();
       renderReader();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+      }
     };
     el.readingMode.addEventListener('change', () => onModeChange(el.readingMode.value));
     el.sheetReadingMode.addEventListener('change', () => onModeChange(el.sheetReadingMode.value));
@@ -1208,6 +1591,9 @@ ${glossaryLines}`;
     const adjustFont = async (nextSize) => {
       uiSettings.fontSize = Math.max(14, Math.min(28, Number(nextSize)));
       await persistUiSettings();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+      }
     };
     document.getElementById('btn-font-dec').addEventListener('click', () => adjustFont(uiSettings.fontSize - 1));
     document.getElementById('btn-font-inc').addEventListener('click', () => adjustFont(uiSettings.fontSize + 1));
@@ -1218,10 +1604,16 @@ ${glossaryLines}`;
     el.sheetLhRange.addEventListener('input', async (e) => {
       uiSettings.lineHeight = Number(e.target.value);
       await persistUiSettings();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+      }
     });
     el.sheetPadRange.addEventListener('input', async (e) => {
       uiSettings.padX = Number(e.target.value);
       await persistUiSettings();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+      }
     });
 
     document.getElementById('sheet-reset-typo').addEventListener('click', async () => {
@@ -1229,8 +1621,12 @@ ${glossaryLines}`;
       uiSettings.lineHeight = DEFAULT_UI.lineHeight;
       uiSettings.padX = DEFAULT_UI.padX;
       uiSettings.readingMode = DEFAULT_UI.readingMode;
+      uiSettings.readingLayout = DEFAULT_UI.readingLayout;
       await persistUiSettings();
       renderReader();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+      }
       showToast('已恢復預設排版');
     });
 
@@ -1621,7 +2017,15 @@ ${glossaryLines}`;
       showToast('已清空本機書庫');
     });
 
-    window.addEventListener('resize', applySettingsToUI);
+    window.addEventListener('resize', () => {
+      applySettingsToUI();
+      if (isPagedMode()) {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          recalcPagination({ preserveRatio: true, animate: false });
+        }, 120);
+      }
+    });
   }
 
   function registerServiceWorker() {

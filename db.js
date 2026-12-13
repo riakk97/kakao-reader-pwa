@@ -786,7 +786,7 @@
     await txDone(tx);
   }
 
-  async function saveChapterScroll(novelId, chapterKey, chapterTitle, scrollPercent) {
+  async function saveChapterScroll(novelId, chapterKey, chapterTitle, scrollPercent, pageInfo = null) {
     if (!novelId || !chapterKey) return;
     const progress = await getProgress(novelId);
     const clamped = Math.max(0, Math.min(1, Number(scrollPercent) || 0));
@@ -795,6 +795,8 @@
     progress.scrollMap = progress.scrollMap || {};
     progress.scrollMap[chapterKey] = {
       percent: Number(clamped.toFixed(4)),
+      pageIndex: pageInfo && typeof pageInfo.pageIndex === 'number' ? pageInfo.pageIndex : null,
+      totalPages: pageInfo && typeof pageInfo.totalPages === 'number' ? pageInfo.totalPages : null,
       updatedAt: Date.now()
     };
     await saveProgressRecord(progress);
