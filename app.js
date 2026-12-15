@@ -24,7 +24,8 @@
 
   let uiSettings = { ...DEFAULT_UI };
   let aiSettings = { apiKey: '', model: 'gemini-2.5-flash' };
-  let cloudSyncSettings = { gasUrl: '', enabled: false };
+  let cloudSyncSettings = { gasUrl: '', token: '' };
+  let cloudSyncRunning = false;
 
   let pendingMedia = [];
   let pendingNewTerms = [];
@@ -102,7 +103,14 @@
     settingsModal: document.getElementById('settings-modal'),
     storageStatusPill: document.getElementById('storage-status-pill'),
     storageUsageText: document.getElementById('storage-usage-text'),
+    btnCloudSync: document.getElementById('btn-cloud-sync'),
+    cloudSyncBanner: document.getElementById('cloud-sync-banner'),
+    cloudSyncBannerText: document.getElementById('cloud-sync-banner-text'),
+    cloudSyncStatusPill: document.getElementById('cloud-sync-status-pill'),
+    cloudSyncMetaText: document.getElementById('cloud-sync-meta-text'),
     settingGasUrl: document.getElementById('setting-gas-url'),
+    settingGasToken: document.getElementById('setting-gas-token'),
+    btnForceCloudSync: document.getElementById('btn-force-cloud-sync'),
     settingApiKey: document.getElementById('setting-api-key'),
     settingModel: document.getElementById('setting-model'),
     clearConfirmModal: document.getElementById('clear-confirm-modal'),
@@ -130,7 +138,9 @@
     translate: '<path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
-    alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>'
+    alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+    cloudSync: '<path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/><path d="M12 12v5"/><path d="m9.5 14.5 2.5 2.5 2.5-2.5"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>'
   };
 
   function iconSvg(name, extraClass = '') {
@@ -142,11 +152,11 @@
     return window.matchMedia('(max-width: 768px)').matches;
   }
 
-  function showToast(msg) {
+  function showToast(msg, duration = 2800) {
     el.toast.textContent = msg;
     el.toast.classList.remove('hidden');
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => el.toast.classList.add('hidden'), 2800);
+    showToast._timer = setTimeout(() => el.toast.classList.add('hidden'), duration);
   }
 
   function escapeHtml(str) {
@@ -214,6 +224,12 @@
     } else {
       el.apiStatusPill.textContent = '未設定 API Key（可使用方式 B）';
       el.apiStatusPill.classList.remove('ready');
+    }
+
+    if (el.cloudSyncStatusPill) {
+      const ready = Boolean(cloudSyncSettings.gasUrl && cloudSyncSettings.token);
+      el.cloudSyncStatusPill.textContent = ready ? '已設定' : '未設定';
+      el.cloudSyncStatusPill.classList.toggle('ready', ready);
     }
   }
 
@@ -1290,8 +1306,86 @@ ${glossaryLines}`;
     el.settingApiKey.value = aiSettings.apiKey || '';
     el.settingModel.value = aiSettings.model || 'gemini-2.5-flash';
     el.settingGasUrl.value = cloudSyncSettings.gasUrl || '';
-    await refreshStorageStatus();
+    if (el.settingGasToken) el.settingGasToken.value = cloudSyncSettings.token || '';
+    const [, manifestList] = await Promise.all([refreshStorageStatus(), ReaderDB.listSyncManifest()]);
+    if (el.cloudSyncMetaText) {
+      el.cloudSyncMetaText.textContent = `本機同步紀錄：${manifestList.length} 個檔案`;
+    }
     el.settingsModal.classList.remove('hidden');
+  }
+
+  function setCloudSyncBusy(busy, label = '掃描雲端更新') {
+    cloudSyncRunning = busy;
+    if (el.btnCloudSync) {
+      el.btnCloudSync.disabled = busy;
+      el.btnCloudSync.classList.toggle('is-syncing', busy);
+      const ico = el.btnCloudSync.querySelector('.sync-ico');
+      const txt = el.btnCloudSync.querySelector('.topbar-sync-label');
+      if (ico) ico.classList.toggle('is-spinning', busy);
+      if (txt) txt.textContent = label;
+    }
+    if (el.btnForceCloudSync) {
+      el.btnForceCloudSync.disabled = busy;
+    }
+    if (el.cloudSyncBanner) {
+      el.cloudSyncBanner.classList.toggle('hidden', !busy);
+    }
+  }
+
+  async function runCloudSyncAction({ force = false } = {}) {
+    if (cloudSyncRunning) return;
+    const gasUrl = String(cloudSyncSettings.gasUrl || '').trim();
+    const token = String(cloudSyncSettings.token || '').trim();
+    if (!gasUrl || !token) {
+      showToast('請先設定 GAS Web App 網址與存取密鑰（Token）');
+      await openSettingsModal();
+      if (!gasUrl) el.settingGasUrl.focus();
+      else el.settingGasToken?.focus();
+      return;
+    }
+
+    setCloudSyncBusy(true, force ? '強制重掃中…' : '掃描中…');
+    if (el.cloudSyncBannerText) {
+      el.cloudSyncBannerText.textContent = force ? '強制掃描雲端清單中…' : '掃描清單中…';
+    }
+
+    try {
+      await saveCurrentScrollNow();
+      const hadActiveNovel = Boolean(activeNovel);
+      const prevNovelId = activeNovel?.id || null;
+      const prevChapterKey = activeChapter?.key || null;
+
+      const result = await ReaderSync.runCloudSync({
+        gasUrl,
+        token,
+        force,
+        db: ReaderDB,
+        onProgress: (prog) => {
+          if (el.cloudSyncBannerText && prog?.message) {
+            el.cloudSyncBannerText.textContent = prog.message;
+          }
+          const txt = el.btnCloudSync?.querySelector('.topbar-sync-label');
+          if (txt && prog?.total > 0) {
+            txt.textContent = `${prog.current}/${prog.total}`;
+          }
+        }
+      });
+
+      const targetNovelId = hadActiveNovel ? prevNovelId : result.primaryNovelId;
+      const keepChapterKey = hadActiveNovel && targetNovelId === prevNovelId ? prevChapterKey : null;
+      await loadNovelContext(targetNovelId, keepChapterKey);
+
+      if (!el.settingsModal.classList.contains('hidden') && el.cloudSyncMetaText) {
+        const manifestList = await ReaderDB.listSyncManifest();
+        el.cloudSyncMetaText.textContent = `本機同步紀錄：${manifestList.length} 個檔案`;
+      }
+
+      showToast(result.summaryText || '雲端掃描完成', 4500);
+    } catch (err) {
+      showToast(`雲端同步失敗：${err.message}`, 4500);
+    } finally {
+      setCloudSyncBusy(false, '掃描雲端更新');
+    }
   }
 
   function showImportSummary(stats) {
@@ -1989,10 +2083,32 @@ ${glossaryLines}`;
     document.getElementById('btn-save-settings').addEventListener('click', async () => {
       aiSettings.apiKey = el.settingApiKey.value.trim();
       aiSettings.model = el.settingModel.value;
+      cloudSyncSettings = ReaderSync.saveConfig({
+        gasUrl: el.settingGasUrl.value,
+        token: el.settingGasToken ? el.settingGasToken.value : ''
+      });
       await ReaderDB.setSetting('ai', aiSettings);
       applySettingsToUI();
       el.settingsModal.classList.add('hidden');
       showToast('已儲存設定');
+    });
+
+    el.btnCloudSync?.addEventListener('click', () => {
+      runCloudSyncAction({ force: false });
+    });
+
+    el.btnForceCloudSync?.addEventListener('click', async () => {
+      cloudSyncSettings = ReaderSync.saveConfig({
+        gasUrl: el.settingGasUrl.value,
+        token: el.settingGasToken ? el.settingGasToken.value : ''
+      });
+      applySettingsToUI();
+      if (!cloudSyncSettings.gasUrl || !cloudSyncSettings.token) {
+        showToast('請先填入 GAS Web App 網址與存取密鑰（Token）');
+        return;
+      }
+      el.settingsModal.classList.add('hidden');
+      await runCloudSyncAction({ force: true });
     });
 
     // Secondary Confirmation for Clear Library
@@ -2039,14 +2155,13 @@ ${glossaryLines}`;
 
   async function init() {
     registerServiceWorker();
-    const [savedUi, savedAi, savedCloud] = await Promise.all([
+    const [savedUi, savedAi] = await Promise.all([
       ReaderDB.getSetting('ui', {}),
-      ReaderDB.getSetting('ai', {}),
-      ReaderDB.getSetting('cloudSync', {})
+      ReaderDB.getSetting('ai', {})
     ]);
     uiSettings = { ...DEFAULT_UI, ...(savedUi || {}) };
     aiSettings = { ...aiSettings, ...(savedAi || {}) };
-    cloudSyncSettings = { ...cloudSyncSettings, ...(savedCloud || {}) };
+    cloudSyncSettings = ReaderSync.loadConfig();
 
     applySettingsToUI();
     bindEvents();

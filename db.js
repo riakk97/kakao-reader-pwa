@@ -8,14 +8,15 @@
   'use strict';
 
   const DB_NAME = 'kkp_reader_pwa_db';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
 
   const STORES = {
     NOVELS: 'novels',
     CHAPTERS: 'chapters',
     GLOSSARY: 'glossary',
     PROGRESS: 'readingProgress',
-    SETTINGS: 'appSettings'
+    SETTINGS: 'appSettings',
+    SYNC_MANIFEST: 'sync_manifest'
   };
 
   let dbPromise = null;
@@ -58,6 +59,12 @@
       }
     }
     return null;
+  }
+
+  function isGenericChapterTitle(title) {
+    const t = String(title || '').normalize('NFC').trim();
+    if (!t) return true;
+    return /^(?:第\s*)?\d+\s*[話화회章回篇]?$/.test(t) || /^(?:ep|episode|ch|chapter)\.?\s*\d+$/i.test(t);
   }
 
   function buildChapterMergeKey(ch) {
@@ -346,7 +353,27 @@
       addedTerms: 0,
       updatedTerms: 0,
       skippedTerms: 0,
-      primaryNovelId: existingNovels[0]?.id || null
+      primaryNovelId: existingNovels[0]?.id || null,
+      touchedNovelIds: [],
+      byNovel: {}
+    };
+
+    const ensureNovelStat = (novelId, title) => {
+      if (!stats.byNovel[novelId]) {
+        stats.byNovel[novelId] = {
+          title: title || '',
+          addedChapters: 0,
+          updatedChapters: 0,
+          addedTerms: 0,
+          updatedTerms: 0
+        };
+      } else if (title && !stats.byNovel[novelId].title) {
+        stats.byNovel[novelId].title = title;
+      }
+      if (!stats.touchedNovelIds.includes(novelId)) {
+        stats.touchedNovelIds.push(novelId);
+      }
+      return stats.byNovel[novelId];
     };
 
     incomingNovels.forEach((rawNovel, nIdx) => {
@@ -362,15 +389,21 @@
       if (targetNovel) {
         stats.matchedNovels++;
         targetNovelId = targetNovel.id;
+        const nextTitle =
+          rawNovel.preferTitle === true && rawNovel.title && String(rawNovel.title).trim()
+            ? String(rawNovel.title).trim()
+            : targetNovel.title || rawTitle;
         const mergedNovel = {
           ...targetNovel,
-          title: targetNovel.title || rawTitle,
+          title: nextTitle,
           style: rawNovel.style ? String(rawNovel.style) : targetNovel.style || '',
           summary: rawNovel.summary ? String(rawNovel.summary) : targetNovel.summary || '',
           updatedAt: now
         };
         novelsToPut.push(mergedNovel);
         novelById.set(targetNovelId, mergedNovel);
+        const nextNormTitle = normalizeTitle(mergedNovel.title);
+        if (nextNormTitle) novelByNormTitle.set(nextNormTitle, mergedNovel);
       } else {
         stats.addedNovels++;
         targetNovelId = incomingId || uid('novel');
@@ -386,6 +419,8 @@
         novelById.set(targetNovelId, newNovel);
         if (normTitle) novelByNormTitle.set(normTitle, newNovel);
       }
+
+      const novelStat = ensureNovelStat(targetNovelId, novelById.get(targetNovelId)?.title || rawTitle);
 
       if (!stats.primaryNovelId || nIdx === 0) {
         stats.primaryNovelId = targetNovelId;
@@ -412,16 +447,21 @@
           ? rawCh.paragraphs.map(normalizeParagraphBlock)
           : [];
 
-        const candidate = {
-          title: chTitle,
-          summary: String(rawCh.summary || ''),
-          sourceUrl: String(rawCh.sourceUrl || ''),
-          paragraphs
-        };
-        const incomingSig = chapterContentSignature(candidate);
-
         const existingCh = byMergeKey.get(mergeKey) || byRawId.get(chId) || null;
         if (existingCh) {
+          const resolvedTitle =
+            isGenericChapterTitle(chTitle) && existingCh.title && !isGenericChapterTitle(existingCh.title)
+              ? existingCh.title
+              : chTitle;
+          const resolvedSummary = String(rawCh.summary || '').trim() || String(existingCh.summary || '').trim();
+          const resolvedSourceUrl = String(rawCh.sourceUrl || '').trim() || String(existingCh.sourceUrl || '').trim();
+          const candidate = {
+            title: resolvedTitle,
+            summary: resolvedSummary,
+            sourceUrl: resolvedSourceUrl,
+            paragraphs
+          };
+          const incomingSig = chapterContentSignature(candidate);
           const existingSig = existingCh.contentSig || chapterContentSignature(existingCh);
           if (existingSig !== incomingSig) {
             const updated = {
@@ -431,9 +471,9 @@
               mergeKey,
               chapterNum: chapterNum !== null ? chapterNum : existingCh.chapterNum,
               sortOrder: typeof existingCh.sortOrder === 'number' ? existingCh.sortOrder : cIdx,
-              title: chTitle,
-              sourceUrl: candidate.sourceUrl || existingCh.sourceUrl || '',
-              summary: candidate.summary || existingCh.summary || '',
+              title: resolvedTitle,
+              sourceUrl: resolvedSourceUrl,
+              summary: resolvedSummary,
               paragraphs,
               contentSig: incomingSig,
               updatedAt: now
@@ -442,11 +482,21 @@
             chapterByKey.set(updated.key, updated);
             byMergeKey.set(mergeKey, updated);
             if (updated.id) byRawId.set(updated.id, updated);
+            const listIdx = novelChapters.indexOf(existingCh);
+            if (listIdx >= 0) novelChapters[listIdx] = updated;
             stats.updatedChapters++;
+            novelStat.updatedChapters++;
           } else {
             stats.skippedChapters++;
           }
         } else {
+          const candidate = {
+            title: chTitle,
+            summary: String(rawCh.summary || '').trim(),
+            sourceUrl: String(rawCh.sourceUrl || '').trim(),
+            paragraphs
+          };
+          const incomingSig = chapterContentSignature(candidate);
           const key = `${targetNovelId}::${mergeKey}`;
           const newCh = {
             key,
@@ -470,6 +520,7 @@
           novelChapters.push(newCh);
           chaptersByNovel.set(targetNovelId, novelChapters);
           stats.addedChapters++;
+          novelStat.addedChapters++;
         }
       });
 
@@ -495,6 +546,7 @@
             glossaryToPut.push(updatedTerm);
             glossaryByKey.set(gKey, updatedTerm);
             stats.updatedTerms++;
+            novelStat.updatedTerms++;
           } else {
             stats.skippedTerms++;
           }
@@ -511,6 +563,7 @@
           glossaryToPut.push(newTerm);
           glossaryByKey.set(gKey, newTerm);
           stats.addedTerms++;
+          novelStat.addedTerms++;
         }
       });
     });
@@ -546,6 +599,11 @@
         }
         if (!db.objectStoreNames.contains(STORES.SETTINGS)) {
           db.createObjectStore(STORES.SETTINGS, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(STORES.SYNC_MANIFEST)) {
+          const store = db.createObjectStore(STORES.SYNC_MANIFEST, { keyPath: 'fileId' });
+          store.createIndex('by_novel', 'novelId', { unique: false });
+          store.createIndex('by_folder', 'folder', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -600,7 +658,10 @@
 
   async function deleteNovel(novelId) {
     const db = await openDB();
-    const tx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS], 'readwrite');
+    const tx = db.transaction(
+      [STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      'readwrite'
+    );
     tx.objectStore(STORES.NOVELS).delete(novelId);
     tx.objectStore(STORES.PROGRESS).delete(novelId);
 
@@ -620,7 +681,28 @@
         req.onerror = () => reject(req.error);
       });
 
-    await Promise.all([deleteByNovel(STORES.CHAPTERS), deleteByNovel(STORES.GLOSSARY)]);
+    const deleteSyncByNovel = () =>
+      new Promise((resolve, reject) => {
+        const req = tx.objectStore(STORES.SYNC_MANIFEST).openCursor();
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (cursor) {
+            const rec = cursor.value;
+            if (
+              rec &&
+              (rec.novelId === novelId || (Array.isArray(rec.novelIds) && rec.novelIds.includes(novelId)))
+            ) {
+              cursor.delete();
+            }
+            cursor.continue();
+          } else {
+            resolve();
+          }
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+    await Promise.all([deleteByNovel(STORES.CHAPTERS), deleteByNovel(STORES.GLOSSARY), deleteSyncByNovel()]);
     await txDone(tx);
   }
 
@@ -869,16 +951,14 @@
   }
 
   async function exportProgressAndSettings() {
-    const [uiSettings, cloudSync, progressList] = await Promise.all([
+    const [uiSettings, progressList] = await Promise.all([
       getSetting('ui', {}),
-      getSetting('cloudSync', {}),
       getAllFromStore(STORES.PROGRESS)
     ]);
     return {
       format: 'kkp-reader-progress-v1',
       exportedAt: new Date().toISOString(),
       uiSettings,
-      cloudSync,
       readingProgress: progressList
     };
   }
@@ -891,10 +971,6 @@
     if (data.uiSettings && typeof data.uiSettings === 'object') {
       const currentUi = await getSetting('ui', {});
       await setSetting('ui', { ...currentUi, ...data.uiSettings });
-    }
-    if (data.cloudSync && typeof data.cloudSync === 'object') {
-      const currentCloud = await getSetting('cloudSync', {});
-      await setSetting('cloudSync', { ...currentCloud, ...data.cloudSync });
     }
 
     const incomingProgress = Array.isArray(data.readingProgress) ? data.readingProgress : [];
@@ -975,13 +1051,51 @@
     };
   }
 
+  async function listSyncManifest() {
+    return getAllFromStore(STORES.SYNC_MANIFEST);
+  }
+
+  async function getSyncManifest(fileId) {
+    if (!fileId) return null;
+    const db = await openDB();
+    const tx = db.transaction(STORES.SYNC_MANIFEST, 'readonly');
+    return reqToPromise(tx.objectStore(STORES.SYNC_MANIFEST).get(fileId));
+  }
+
+  async function putSyncManifestBatch(records) {
+    const list = Array.isArray(records) ? records.filter((r) => r && r.fileId) : [];
+    if (!list.length) return;
+    const db = await openDB();
+    const tx = db.transaction(STORES.SYNC_MANIFEST, 'readwrite');
+    const store = tx.objectStore(STORES.SYNC_MANIFEST);
+    const now = Date.now();
+    for (const rec of list) {
+      store.put({
+        ...rec,
+        updatedAt: rec.updatedAt || now
+      });
+    }
+    await txDone(tx);
+  }
+
+  async function clearSyncManifest() {
+    const db = await openDB();
+    const tx = db.transaction(STORES.SYNC_MANIFEST, 'readwrite');
+    tx.objectStore(STORES.SYNC_MANIFEST).clear();
+    await txDone(tx);
+  }
+
   async function clearLocalLibrary() {
     const db = await openDB();
-    const tx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS], 'readwrite');
+    const tx = db.transaction(
+      [STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      'readwrite'
+    );
     tx.objectStore(STORES.NOVELS).clear();
     tx.objectStore(STORES.CHAPTERS).clear();
     tx.objectStore(STORES.GLOSSARY).clear();
     tx.objectStore(STORES.PROGRESS).clear();
+    tx.objectStore(STORES.SYNC_MANIFEST).clear();
     await txDone(tx);
   }
 
@@ -1019,6 +1133,7 @@
     uid,
     normalizeTitle,
     extractChapterNumber,
+    isGenericChapterTitle,
     buildChapterMergeKey,
     normalizeParagraphBlock,
     normalizeChapterInput,
@@ -1048,6 +1163,10 @@
     exportProgressAndSettings,
     importProgressAndSettings,
     exportFullLibrary,
+    listSyncManifest,
+    getSyncManifest,
+    putSyncManifestBatch,
+    clearSyncManifest,
     clearLocalLibrary,
     getStorageStatus
   };

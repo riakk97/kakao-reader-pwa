@@ -1380,11 +1380,49 @@ textarea {
   margin-bottom: 4px;
 }
 
-.cloud-placeholder-box {
+.cloud-sync-box {
   background: var(--bg);
-  padding: 12px;
+  padding: 14px;
   border-radius: 12px;
-  border: 1px dashed var(--chip-border);
+  border: 1px solid var(--border);
+}
+
+.topbar-sync-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.topbar-sync-btn.is-syncing {
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  border-color: transparent;
+}
+
+.sync-banner {
+  background: var(--active-pill-bg);
+  color: var(--active-pill-text);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@keyframes kkp-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-spinning {
+  animation: kkp-spin 0.9s linear infinite;
 }
 
 .danger-box h3 {
@@ -1586,6 +1624,12 @@ textarea {
   .topbar .icon-btn {
     width: 34px;
     height: 34px;
+  }
+
+  .topbar-sync-btn {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 12px;
   }
 
   .current-novel-meta h1 {

@@ -106,6 +106,10 @@
         </nav>
 
         <div class="topbar-right">
+          <button id="btn-cloud-sync" class="btn btn-sm btn-secondary topbar-sync-btn" title="掃描雲端更新（Google Drive / GAS）" aria-label="掃描雲端更新">
+            <svg class="ui-ico ui-ico-sm sync-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/><path d="M12 12v5"/><path d="m9.5 14.5 2.5 2.5 2.5-2.5"/></svg>
+            <span class="topbar-sync-label">掃描雲端更新</span>
+          </button>
           <button id="btn-topbar-import" class="icon-btn" title="匯入 JSON（增量合併）" aria-label="匯入 JSON">
             <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
           </button>
@@ -114,6 +118,11 @@
           </button>
         </div>
       </header>
+
+      <div id="cloud-sync-banner" class="sync-banner hidden" aria-live="polite">
+        <svg class="ui-ico ui-ico-sm is-spinning" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        <span id="cloud-sync-banner-text">掃描清單中…</span>
+      </div>
 
       <!-- Tab 1: Reader -->
       <section id="tab-reader" class="tab-panel active">
@@ -514,19 +523,30 @@
           </div>
         </div>
 
-        <!-- Section 3: Phase 2 Cloud Sync Placeholder -->
-        <div class="backup-box cloud-placeholder-box">
+        <!-- Section 3: Phase 2 Cloud Sync -->
+        <div class="backup-box cloud-sync-box">
           <div class="inline-between">
             <h3 class="icon-heading">
               <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/></svg>
-              <span>私人雲端同步（Google Drive / GAS）</span>
+              <span>雲端同步設定（Google Drive / GAS）</span>
             </h3>
-            <span class="pill">第二階段預留，本階段純離線</span>
+            <span id="cloud-sync-status-pill" class="pill">未設定</span>
           </div>
-          <p class="hint">預留未來串接私人 Google Apps Script (GAS) 同步端點之設定欄位，目前不對外連線。</p>
-          <div class="form-field" style="margin-top: 8px; margin-bottom: 0;">
-            <label for="setting-gas-url">GAS Web App URL（第二階段啟用）</label>
-            <input id="setting-gas-url" type="url" placeholder="https://script.google.com/macros/s/...（第二階段開放設定）" disabled />
+          <p class="hint">連線個人 Google Apps Script (GAS) 端點進行增量同步。網址與密鑰僅儲存於本機瀏覽器 localStorage，不會匯出或上傳。</p>
+          <div class="form-field" style="margin-top: 10px;">
+            <label for="setting-gas-url">GAS Web App 網址</label>
+            <input id="setting-gas-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+          </div>
+          <div class="form-field">
+            <label for="setting-gas-token">存取密鑰（Token）</label>
+            <input id="setting-gas-token" type="password" placeholder="輸入個人存取密鑰（僅存於本機 localStorage）" autocomplete="off" />
+          </div>
+          <div class="inline-between wrap-row">
+            <span id="cloud-sync-meta-text" class="hint">本機同步紀錄：0 個檔案</span>
+            <button id="btn-force-cloud-sync" class="btn btn-sm btn-secondary" type="button">
+              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              <span>強制重新掃描（忽略本機同步紀錄）</span>
+            </button>
           </div>
         </div>
 
@@ -653,6 +673,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="./db.js"></script>
+  <script src="./sync.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

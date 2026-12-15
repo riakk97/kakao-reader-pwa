@@ -1,0 +1,894 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('./db.js'));
+  } else {
+    root.ReaderSync = factory(root.ReaderDB);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (ReaderDB) {
+  'use strict';
+
+  const STORAGE_KEY = 'kkp_cloud_sync_config';
+  const MAX_BATCH_FILES = 15;
+  const MAX_BATCH_BYTES = 4 * 1024 * 1024; // 4 MB
+  const MAX_TRUNCATION_ROUNDS = 24;
+
+  function loadConfig() {
+    try {
+      if (typeof localStorage === 'undefined') {
+        return { gasUrl: '', token: '' };
+      }
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { gasUrl: '', token: '' };
+      const parsed = JSON.parse(raw);
+      return {
+        gasUrl: typeof parsed?.gasUrl === 'string' ? parsed.gasUrl.trim() : '',
+        token: typeof parsed?.token === 'string' ? parsed.token.trim() : ''
+      };
+    } catch {
+      return { gasUrl: '', token: '' };
+    }
+  }
+
+  function saveConfig(cfg) {
+    const clean = {
+      gasUrl: String(cfg?.gasUrl || '').trim(),
+      token: String(cfg?.token || '').trim()
+    };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+      }
+    } catch {
+      // Ignore storage quota errors in restricted mode
+    }
+    return clean;
+  }
+
+  function normalizeFolderName(folder) {
+    const raw = String(folder || '')
+      .normalize('NFC')
+      .trim()
+      .replace(/\\/g, '/');
+    if (!raw || raw === '/' || raw === '.') return '';
+    const parts = raw
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.');
+    return parts.length ? parts[parts.length - 1] : '';
+  }
+
+  function cleanFolderForTitle(folder) {
+    const base = normalizeFolderName(folder);
+    if (!base) return '';
+    return base
+      .replace(/(?:[_\-\s]*(?:翻譯|譯本|預載|備份|export|backup|json|novels?|chapters?))+$/gi, '')
+      .trim() || base;
+  }
+
+  function isRemoteNewer(remoteModTime, localModTime) {
+    const r = String(remoteModTime || '').trim();
+    const l = String(localModTime || '').trim();
+    if (!r) return false;
+    if (!l) return true;
+    const rt = Date.parse(r);
+    const lt = Date.parse(l);
+    if (Number.isFinite(rt) && Number.isFinite(lt)) {
+      return rt > lt;
+    }
+    return r !== l;
+  }
+
+  function diffManifest(remoteFiles, localRecords, options = {}) {
+    const force = Boolean(options.force);
+    const files = Array.isArray(remoteFiles) ? remoteFiles : [];
+    const localMap = new Map();
+    if (Array.isArray(localRecords)) {
+      for (const rec of localRecords) {
+        if (rec && rec.fileId) localMap.set(String(rec.fileId), rec);
+      }
+    } else if (localRecords instanceof Map) {
+      for (const [k, v] of localRecords.entries()) {
+        localMap.set(String(k), v);
+      }
+    }
+
+    const toFetch = [];
+    for (const f of files) {
+      if (!f || !f.id) continue;
+      if (force) {
+        toFetch.push(f);
+        continue;
+      }
+      const existing = localMap.get(String(f.id));
+      if (!existing) {
+        toFetch.push(f);
+        continue;
+      }
+      if (existing.status === 'failed') {
+        toFetch.push(f);
+        continue;
+      }
+      if (isRemoteNewer(f.modifiedTime, existing.modifiedTime)) {
+        toFetch.push(f);
+      }
+    }
+    return toFetch;
+  }
+
+  function buildSyncBatches(files, options = {}) {
+    const maxFiles = Math.max(1, Number(options.maxFiles) || MAX_BATCH_FILES);
+    const maxBytes = Math.max(1024, Number(options.maxBytes) || MAX_BATCH_BYTES);
+    const list = Array.isArray(files) ? files.filter((f) => f && f.id) : [];
+    const batches = [];
+    let current = [];
+    let currentBytes = 0;
+
+    for (const file of list) {
+      const size = Math.max(0, Number(file.size) || 0);
+      if (size > maxBytes) {
+        if (current.length) {
+          batches.push(current);
+          current = [];
+          currentBytes = 0;
+        }
+        batches.push([file]);
+        continue;
+      }
+
+      if (current.length >= maxFiles || (current.length > 0 && currentBytes + size > maxBytes)) {
+        batches.push(current);
+        current = [];
+        currentBytes = 0;
+      }
+
+      current.push(file);
+      currentBytes += size;
+    }
+
+    if (current.length) {
+      batches.push(current);
+    }
+
+    return batches;
+  }
+
+  function parseJsonContent(raw) {
+    if (raw === null || raw === undefined) {
+      throw new Error('檔案內容為空');
+    }
+    if (typeof raw === 'object') return raw;
+    if (typeof raw !== 'string') {
+      throw new Error('檔案內容非 JSON 字串');
+    }
+    const cleaned = raw
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+    if (!cleaned) {
+      throw new Error('JSON 內容為空');
+    }
+    return JSON.parse(cleaned);
+  }
+
+  function isValidParagraphEntry(item) {
+    if (typeof item === 'string') return item.trim().length > 0;
+    if (!item || typeof item !== 'object') return false;
+    return (
+      typeof item.zh === 'string' ||
+      typeof item.ko === 'string' ||
+      typeof item.type === 'string'
+    );
+  }
+
+  function isValidTermEntry(item) {
+    return Boolean(item && typeof item === 'object' && typeof item.ko === 'string' && typeof item.zh === 'string');
+  }
+
+  function isValidChapterEntry(ch) {
+    if (!ch || typeof ch !== 'object') return false;
+    return (
+      Array.isArray(ch.paragraphs) ||
+      Array.isArray(ch.blocks) ||
+      Array.isArray(ch.translated_paragraphs) ||
+      Array.isArray(ch.content) ||
+      (typeof ch.content === 'string' && ch.content.trim().length > 0)
+    );
+  }
+
+  function classifyCloudPayload(payload) {
+    if (!payload || typeof payload !== 'object') {
+      return { kind: 'ignored', reason: 'not_object' };
+    }
+
+    if (payload.format === 'kkp-reader-progress-v1') {
+      return { kind: 'ignored', reason: 'progress_backup' };
+    }
+
+    if (payload.library && Array.isArray(payload.library.novels)) {
+      return { kind: 'library' };
+    }
+    if (Array.isArray(payload.novels)) {
+      return { kind: 'library' };
+    }
+
+    if (Array.isArray(payload)) {
+      if (!payload.length) return { kind: 'ignored', reason: 'empty_array' };
+      const first = payload[0];
+      if (!first || typeof first !== 'object') {
+        return { kind: 'ignored', reason: 'primitive_array' };
+      }
+      if (Array.isArray(first.chapters) || Array.isArray(first.glossary)) {
+        return { kind: 'library' };
+      }
+      if (isValidChapterEntry(first)) {
+        return { kind: 'chapter-list' };
+      }
+      if (first.ko !== undefined && first.zh !== undefined && first.type === undefined) {
+        return payload.some(isValidTermEntry) ? { kind: 'glossary' } : { kind: 'ignored', reason: 'invalid_terms' };
+      }
+      if (first.type !== undefined || first.zh !== undefined) {
+        return payload.some(isValidParagraphEntry)
+          ? { kind: 'single-chapter' }
+          : { kind: 'ignored', reason: 'invalid_blocks' };
+      }
+      return { kind: 'ignored', reason: 'unknown_array' };
+    }
+
+    if (payload.title && (Array.isArray(payload.chapters) || Array.isArray(payload.glossary))) {
+      return { kind: 'novel' };
+    }
+
+    if (Array.isArray(payload.chapters)) {
+      if (payload.novelTitle || payload.title) {
+        return { kind: 'novel' };
+      }
+      return payload.chapters.some(isValidChapterEntry)
+        ? { kind: 'chapter-list' }
+        : { kind: 'ignored', reason: 'empty_chapters' };
+    }
+
+    const rawSingleParas = Array.isArray(payload.blocks)
+      ? payload.blocks
+      : Array.isArray(payload.paragraphs)
+        ? payload.paragraphs
+        : Array.isArray(payload.translated_paragraphs)
+          ? payload.translated_paragraphs
+          : Array.isArray(payload.content)
+            ? payload.content
+            : null;
+    if (rawSingleParas) {
+      if (rawSingleParas.length > 0 && rawSingleParas.some(isValidParagraphEntry)) {
+        return { kind: 'single-chapter' };
+      }
+      return { kind: 'ignored', reason: 'empty_or_invalid_blocks' };
+    }
+    if (typeof payload.content === 'string' && payload.content.trim().length > 0) {
+      return { kind: 'single-chapter' };
+    }
+
+    const rawTerms = Array.isArray(payload.glossary)
+      ? payload.glossary
+      : Array.isArray(payload.new_terms)
+        ? payload.new_terms
+        : Array.isArray(payload.terms)
+          ? payload.terms
+          : null;
+    if (rawTerms && rawTerms.some(isValidTermEntry)) {
+      return { kind: 'glossary' };
+    }
+
+    return { kind: 'ignored', reason: 'non_novel_json' };
+  }
+
+  function extractSequelMarkers(normText) {
+    const matches = String(normText || '').match(/(?:第\s*\d+\s*[部季冊卷篇]|s\d+|\b\d+\b$)/gi);
+    return matches ? matches.map((m) => m.replace(/\D+/g, '')).filter(Boolean) : [];
+  }
+
+  function bigramSimilarity(a, b) {
+    const s1 = ReaderDB.normalizeTitle(a).replace(/\s+/g, '');
+    const s2 = ReaderDB.normalizeTitle(b).replace(/\s+/g, '');
+    if (!s1 || !s2) return 0;
+    if (s1 === s2) return 1;
+    if (s1.length < 2 || s2.length < 2) {
+      return s1.includes(s2) || s2.includes(s1) ? 0.8 : 0;
+    }
+
+    const seq1 = extractSequelMarkers(s1);
+    const seq2 = extractSequelMarkers(s2);
+    if (seq1.length && seq2.length && seq1.join(',') !== seq2.join(',')) {
+      return 0;
+    }
+
+    if (s1.includes(s2) || s2.includes(s1)) {
+      const ratio = Math.min(s1.length, s2.length) / Math.max(s1.length, s2.length);
+      if (ratio >= 0.45) return Math.max(0.75, ratio);
+    }
+
+    const bigrams = (str) => {
+      const map = new Map();
+      for (let i = 0; i < str.length - 1; i++) {
+        const bg = str.slice(i, i + 2);
+        map.set(bg, (map.get(bg) || 0) + 1);
+      }
+      return map;
+    };
+
+    const m1 = bigrams(s1);
+    const m2 = bigrams(s2);
+    let intersection = 0;
+    for (const [bg, count] of m1.entries()) {
+      if (m2.has(bg)) {
+        intersection += Math.min(count, m2.get(bg));
+      }
+    }
+    return (2 * intersection) / (s1.length - 1 + (s2.length - 1));
+  }
+
+  function findBestNovelMatch(candidateTitle, novels) {
+    const clean = ReaderDB.normalizeTitle(candidateTitle);
+    if (!clean || !Array.isArray(novels) || !novels.length) return null;
+
+    const exact = novels.filter((n) => ReaderDB.normalizeTitle(n.title) === clean);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) return exact[0];
+
+    const scored = novels
+      .map((n) => ({ novel: n, score: bigramSimilarity(clean, n.title) }))
+      .filter((item) => item.score >= 0.65)
+      .sort((a, b) => b.score - a.score);
+
+    if (!scored.length) return null;
+    if (scored.length === 1 || scored[0].score - scored[1].score >= 0.12) {
+      return scored[0].novel;
+    }
+    return null;
+  }
+
+  function inferTitleFromFileName(fileName) {
+    const base = String(fileName || '')
+      .normalize('NFC')
+      .replace(/\.json$/i, '')
+      .trim();
+    if (!base) return '';
+    const stripped = base
+      .replace(/(?:[_\-\s]*(?:第?\s*\d+\s*[話화회章回篇]|ep\.?\s*\d+|chapter\s*\d+))+$/gi, '')
+      .trim();
+    if (!stripped || /^\d+$/.test(stripped)) return '';
+    return stripped;
+  }
+
+  function resolveTargetNovelForFile(fileMeta, payload, kind, context) {
+    const { novels, manifestById, folderToNovelId } = context;
+    const novelById = new Map((novels || []).map((n) => [n.id, n]));
+    const folder = normalizeFolderName(fileMeta?.folder);
+    const folderTitle = cleanFolderForTitle(folder);
+
+    // Check if an existing folder mapping only comes from folder-created / chapter-only files
+    const isFolderNovelPlaceholder = (novelId) => {
+      if (!novelId) return false;
+      for (const rec of manifestById.values()) {
+        if (rec && rec.novelId === novelId && (rec.payloadKind === 'novel' || rec.payloadKind === 'library')) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    if (kind === 'library') {
+      return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
+    }
+
+    if (kind === 'novel') {
+      const explicitId = payload.id ? String(payload.id).trim() : '';
+      const explicitTitle = String(payload.title || payload.novelTitle || '').normalize('NFC').trim();
+      const byId = explicitId ? novelById.get(explicitId) : null;
+      if (byId) {
+        return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
+      }
+
+      const byExactTitle = explicitTitle
+        ? (novels || []).find((n) => ReaderDB.normalizeTitle(n.title) === ReaderDB.normalizeTitle(explicitTitle))
+        : null;
+      if (byExactTitle) {
+        return {
+          payloadForMerge: { ...payload, id: byExactTitle.id, preferTitle: true },
+          mergeOptions: { fileName: fileMeta?.name || '' }
+        };
+      }
+
+      if (folder) {
+        const mappedId = folderToNovelId.get(folder);
+        const mappedNovel = mappedId ? novelById.get(mappedId) : null;
+        if (mappedNovel && isFolderNovelPlaceholder(mappedId)) {
+          return {
+            payloadForMerge: { ...payload, id: mappedNovel.id, preferTitle: true },
+            mergeOptions: { fileName: fileMeta?.name || '' }
+          };
+        }
+      }
+
+      return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
+    }
+
+    // Single-chapter, chapter-list, or glossary
+    const explicitId = payload.novelId ? String(payload.novelId).trim() : '';
+    const explicitTitle = String(payload.novelTitle || payload.title || '').normalize('NFC').trim();
+
+    if (explicitId && novelById.has(explicitId)) {
+      return {
+        payloadForMerge: payload,
+        mergeOptions: {
+          activeNovelId: explicitId,
+          activeNovelTitle: novelById.get(explicitId).title,
+          fileName: fileMeta?.name || ''
+        }
+      };
+    }
+
+    if (explicitTitle) {
+      const matched = findBestNovelMatch(explicitTitle, novels);
+      return {
+        payloadForMerge: payload,
+        mergeOptions: {
+          activeNovelId: matched ? matched.id : undefined,
+          activeNovelTitle: matched ? matched.title : explicitTitle,
+          fileName: fileMeta?.name || ''
+        }
+      };
+    }
+
+    // Step D priority: folder -> novel.id mapping in sync_manifest
+    if (folder) {
+      const mappedId = folderToNovelId.get(folder);
+      if (mappedId && novelById.has(mappedId)) {
+        return {
+          payloadForMerge: payload,
+          mergeOptions: {
+            activeNovelId: mappedId,
+            activeNovelTitle: novelById.get(mappedId).title,
+            fileName: fileMeta?.name || ''
+          }
+        };
+      }
+
+      // Fuzzy match folder name against existing novels
+      const matchedByFolder = findBestNovelMatch(folderTitle || folder, novels);
+      if (matchedByFolder) {
+        return {
+          payloadForMerge: payload,
+          mergeOptions: {
+            activeNovelId: matchedByFolder.id,
+            activeNovelTitle: matchedByFolder.title,
+            fileName: fileMeta?.name || ''
+          }
+        };
+      }
+
+      // Create novel using folder name rather than Korean episode filename
+      return {
+        payloadForMerge: payload,
+        mergeOptions: {
+          activeNovelTitle: folderTitle || folder,
+          fileName: fileMeta?.name || ''
+        }
+      };
+    }
+
+    // Fallback when file is in Drive root without folder
+    const filePrefix = inferTitleFromFileName(fileMeta?.name);
+    if (filePrefix) {
+      const matchedByFile = findBestNovelMatch(filePrefix, novels);
+      if (matchedByFile) {
+        return {
+          payloadForMerge: payload,
+          mergeOptions: {
+            activeNovelId: matchedByFile.id,
+            activeNovelTitle: matchedByFile.title,
+            fileName: fileMeta?.name || ''
+          }
+        };
+      }
+      return {
+        payloadForMerge: payload,
+        mergeOptions: {
+          activeNovelTitle: filePrefix,
+          fileName: fileMeta?.name || ''
+        }
+      };
+    }
+
+    return {
+      payloadForMerge: payload,
+      mergeOptions: {
+        activeNovelTitle: '雲端匯入小說',
+        fileName: fileMeta?.name || ''
+      }
+    };
+  }
+
+  async function gasPost(fetchImpl, gasUrl, bodyObj) {
+    const fn = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    if (!fn) {
+      throw new Error('目前環境不支援 fetch');
+    }
+    const res = await fn(gasUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify(bodyObj)
+    });
+
+    if (!res || !res.ok) {
+      const status = res ? res.status : 0;
+      const err = new Error(`雲端伺服器回應失敗（HTTP ${status || '網路錯誤'}）`);
+      if (status === 401 || status === 403) err.isAuthError = true;
+      throw err;
+    }
+
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      throw new Error('GAS 回傳非有效 JSON（請確認 Web App 網址與權限設定）');
+    }
+
+    if (!data || data.ok === false) {
+      const msg = String(data?.error || data?.message || '雲端同步請求失敗');
+      const err = new Error(msg);
+      if (/token|auth|unauthor|密鑰|權限|forbidden/i.test(msg)) {
+        err.isAuthError = true;
+      }
+      throw err;
+    }
+
+    return data;
+  }
+
+  function formatSyncSummary(result) {
+    if (!result) return '雲端掃描完成';
+    const parts = [];
+    const novelEntries = Object.values(result.byNovel || {});
+    for (const entry of novelEntries) {
+      const deltaCh = (entry.addedChapters || 0) + (entry.updatedChapters || 0);
+      const deltaTerms = (entry.addedTerms || 0) + (entry.updatedTerms || 0);
+      if (deltaCh > 0) {
+        parts.push(`《${entry.title || '未命名小說'}》+${deltaCh} 話`);
+      } else if (deltaTerms > 0) {
+        parts.push(`《${entry.title || '未命名小說'}》+${deltaTerms} 詞彙`);
+      }
+    }
+
+    let msg;
+    if (parts.length > 0) {
+      msg = `已更新 ${parts.slice(0, 3).join('、')}${parts.length > 3 ? ` 等 ${parts.length} 部` : ''}`;
+    } else if ((result.fetchedCount || 0) === 0 && (result.failedCount || 0) === 0) {
+      msg = '目前已是最新';
+    } else if ((result.failedCount || 0) === 0) {
+      msg = '目前已是最新';
+    } else {
+      msg = '部分檔案下載失敗，下次掃描將自動續傳';
+    }
+
+    if (parts.length > 0 && (result.failedCount || 0) > 0) {
+      msg += `（另有 ${result.failedCount} 檔失敗，下次將自動續傳）`;
+    }
+    return msg;
+  }
+
+  async function runCloudSync(options = {}) {
+    const gasUrl = String(options.gasUrl || '').trim();
+    const token = String(options.token || '').trim();
+    const force = Boolean(options.force);
+    const fetchImpl = options.fetchImpl;
+    const db = options.db || ReaderDB;
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+    if (!gasUrl) throw new Error('請先設定 GAS Web App 網址');
+    if (!token) throw new Error('請先設定存取密鑰（Token）');
+    if (!db) throw new Error('找不到資料庫模組');
+
+    onProgress({ phase: 'manifest', message: '掃描清單中…', current: 0, total: 0 });
+
+    const manifestRes = await gasPost(fetchImpl, gasUrl, { token, action: 'manifest' });
+    const remoteFiles = Array.isArray(manifestRes.files)
+      ? manifestRes.files
+      : Array.isArray(manifestRes.items)
+        ? manifestRes.items
+        : [];
+
+    const [localManifest, initialNovels] = await Promise.all([db.listSyncManifest(), db.listNovels()]);
+    const manifestById = new Map();
+    const folderToNovelId = new Map();
+
+    for (const rec of localManifest) {
+      if (!rec || !rec.fileId) continue;
+      manifestById.set(String(rec.fileId), rec);
+      const normFolder = normalizeFolderName(rec.folder);
+      if (normFolder && rec.novelId && rec.status === 'synced') {
+        folderToNovelId.set(normFolder, rec.novelId);
+      }
+    }
+
+    const pendingFiles = diffManifest(remoteFiles, localManifest, { force });
+    if (!pendingFiles.length) {
+      const emptyRes = {
+        totalRemote: remoteFiles.length,
+        pendingCount: 0,
+        fetchedCount: 0,
+        syncedCount: 0,
+        ignoredCount: 0,
+        failedCount: 0,
+        failedFiles: [],
+        addedChapters: 0,
+        updatedChapters: 0,
+        addedTerms: 0,
+        updatedTerms: 0,
+        primaryNovelId: initialNovels[0]?.id || null,
+        byNovel: {}
+      };
+      emptyRes.summaryText = formatSyncSummary(emptyRes);
+      return emptyRes;
+    }
+
+    let currentNovels = initialNovels;
+    const queue = buildSyncBatches(pendingFiles, {
+      maxFiles: options.maxBatchFiles || MAX_BATCH_FILES,
+      maxBytes: options.maxBatchBytes || MAX_BATCH_BYTES
+    });
+
+    const totalPending = pendingFiles.length;
+    let processedCount = 0;
+    let fetchedCount = 0;
+    let syncedCount = 0;
+    let ignoredCount = 0;
+    let truncationRounds = 0;
+    const failedFileMap = new Map();
+    const byNovel = {};
+    let primaryNovelId = null;
+
+    let addedChapters = 0;
+    let updatedChapters = 0;
+    let addedTerms = 0;
+    let updatedTerms = 0;
+
+    while (queue.length > 0) {
+      const batch = queue.shift();
+      const batchIds = batch.map((f) => String(f.id));
+      const metaById = new Map(batch.map((f) => [String(f.id), f]));
+
+      onProgress({
+        phase: 'downloading',
+        message: `下載 ${Math.min(processedCount + 1, totalPending)}/${totalPending} 個新檔案…`,
+        current: processedCount,
+        total: totalPending
+      });
+
+      let batchRes;
+      try {
+        batchRes = await gasPost(fetchImpl, gasUrl, {
+          token,
+          action: 'batch',
+          ids: batchIds
+        });
+      } catch (err) {
+        if (err && err.isAuthError) {
+          throw err;
+        }
+        for (const f of batch) {
+          failedFileMap.set(String(f.id), f);
+        }
+        continue;
+      }
+
+      const rawItems = Array.isArray(batchRes.items)
+        ? batchRes.items
+        : Array.isArray(batchRes.files)
+          ? batchRes.files
+          : [];
+
+      const returnedIds = new Set();
+      for (const item of rawItems) {
+        if (!item || !item.id) continue;
+        const fid = String(item.id);
+        if (returnedIds.has(fid)) continue;
+        returnedIds.add(fid);
+        failedFileMap.delete(fid);
+
+        const meta = metaById.get(fid) || {};
+        const name = String(item.name || meta.name || '').normalize('NFC');
+        const folder = normalizeFolderName(item.folder !== undefined ? item.folder : meta.folder);
+        const size = Number(item.size !== undefined ? item.size : meta.size) || 0;
+        const modifiedTime = String(item.modifiedTime || meta.modifiedTime || '');
+
+        fetchedCount++;
+        processedCount++;
+
+        let payload;
+        try {
+          const rawBody = item.content !== undefined ? item.content : item.data !== undefined ? item.data : item;
+          payload = parseJsonContent(rawBody);
+        } catch {
+          const ignoredRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'ignored',
+            status: 'ignored',
+            updatedAt: Date.now()
+          };
+          await db.putSyncManifestBatch([ignoredRec]);
+          manifestById.set(fid, ignoredRec);
+          ignoredCount++;
+          onProgress({
+            phase: 'downloading',
+            message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
+            current: processedCount,
+            total: totalPending
+          });
+          continue;
+        }
+
+        const classification = classifyCloudPayload(payload);
+        if (classification.kind === 'ignored') {
+          const ignoredRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'ignored',
+            status: 'ignored',
+            updatedAt: Date.now()
+          };
+          await db.putSyncManifestBatch([ignoredRec]);
+          manifestById.set(fid, ignoredRec);
+          ignoredCount++;
+          onProgress({
+            phase: 'downloading',
+            message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
+            current: processedCount,
+            total: totalPending
+          });
+          continue;
+        }
+
+        const resolved = resolveTargetNovelForFile(
+          { id: fid, name, folder, size, modifiedTime },
+          payload,
+          classification.kind,
+          { novels: currentNovels, manifestById, folderToNovelId }
+        );
+
+        const stats = await db.mergeLibraryPayload(resolved.payloadForMerge, resolved.mergeOptions);
+        currentNovels = await db.listNovels();
+
+        const touchedIds = Array.isArray(stats.touchedNovelIds) && stats.touchedNovelIds.length
+          ? stats.touchedNovelIds
+          : stats.primaryNovelId
+            ? [stats.primaryNovelId]
+            : [];
+        const fileNovelId = stats.primaryNovelId || touchedIds[0] || null;
+        if (fileNovelId && !primaryNovelId) {
+          primaryNovelId = fileNovelId;
+        }
+        if (folder && fileNovelId && classification.kind !== 'library') {
+          folderToNovelId.set(folder, fileNovelId);
+        }
+
+        addedChapters += stats.addedChapters || 0;
+        updatedChapters += stats.updatedChapters || 0;
+        addedTerms += stats.addedTerms || 0;
+        updatedTerms += stats.updatedTerms || 0;
+
+        if (stats.byNovel) {
+          for (const [nid, info] of Object.entries(stats.byNovel)) {
+            if (!byNovel[nid]) {
+              byNovel[nid] = {
+                title: info.title || '',
+                addedChapters: 0,
+                updatedChapters: 0,
+                addedTerms: 0,
+                updatedTerms: 0
+              };
+            }
+            if (info.title) byNovel[nid].title = info.title;
+            byNovel[nid].addedChapters += info.addedChapters || 0;
+            byNovel[nid].updatedChapters += info.updatedChapters || 0;
+            byNovel[nid].addedTerms += info.addedTerms || 0;
+            byNovel[nid].updatedTerms += info.updatedTerms || 0;
+          }
+        }
+
+        const syncedRec = {
+          fileId: fid,
+          name,
+          folder,
+          size,
+          modifiedTime,
+          novelId: fileNovelId,
+          novelIds: touchedIds,
+          payloadKind: classification.kind,
+          status: 'synced',
+          updatedAt: Date.now()
+        };
+        await db.putSyncManifestBatch([syncedRec]);
+        manifestById.set(fid, syncedRec);
+        syncedCount++;
+
+        onProgress({
+          phase: 'downloading',
+          message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
+          current: processedCount,
+          total: totalPending
+        });
+      }
+
+      // 8MB truncation guard: unreturned IDs MUST NOT be marked as synced.
+      const unreturned = batch.filter((f) => !returnedIds.has(String(f.id)));
+      if (unreturned.length > 0) {
+        if (returnedIds.size > 0 && truncationRounds < MAX_TRUNCATION_ROUNDS) {
+          truncationRounds++;
+          const retryBatches = buildSyncBatches(unreturned, {
+            maxFiles: options.maxBatchFiles || MAX_BATCH_FILES,
+            maxBytes: options.maxBatchBytes || MAX_BATCH_BYTES
+          });
+          queue.unshift(...retryBatches);
+        } else {
+          for (const f of unreturned) {
+            failedFileMap.set(String(f.id), f);
+          }
+        }
+      }
+    }
+
+    const failedFiles = Array.from(failedFileMap.values());
+    const result = {
+      totalRemote: remoteFiles.length,
+      pendingCount: totalPending,
+      fetchedCount,
+      syncedCount,
+      ignoredCount,
+      failedCount: failedFiles.length,
+      failedFiles,
+      addedChapters,
+      updatedChapters,
+      addedTerms,
+      updatedTerms,
+      primaryNovelId: primaryNovelId || currentNovels[0]?.id || null,
+      byNovel
+    };
+    result.summaryText = formatSyncSummary(result);
+    return result;
+  }
+
+  return {
+    STORAGE_KEY,
+    MAX_BATCH_FILES,
+    MAX_BATCH_BYTES,
+    loadConfig,
+    saveConfig,
+    normalizeFolderName,
+    cleanFolderForTitle,
+    isRemoteNewer,
+    diffManifest,
+    buildSyncBatches,
+    parseJsonContent,
+    classifyCloudPayload,
+    bigramSimilarity,
+    findBestNovelMatch,
+    resolveTargetNovelForFile,
+    gasPost,
+    formatSyncSummary,
+    runCloudSync
+  };
+});
