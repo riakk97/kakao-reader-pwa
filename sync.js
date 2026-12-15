@@ -327,6 +327,24 @@
     return (2 * intersection) / (s1.length - 1 + (s2.length - 1));
   }
 
+  function isOrderedSubsequence(shortStr, longStr) {
+    const s1 = ReaderDB.normalizeTitle(shortStr).replace(/\s+/g, '');
+    const s2 = ReaderDB.normalizeTitle(longStr).replace(/\s+/g, '');
+    if (s1.length < 2 || s2.length < s1.length) return false;
+
+    const seq1 = extractSequelMarkers(s1);
+    const seq2 = extractSequelMarkers(s2);
+    if (seq1.length && seq2.length && seq1.join(',') !== seq2.join(',')) {
+      return false;
+    }
+
+    let i = 0;
+    for (let j = 0; j < s2.length && i < s1.length; j++) {
+      if (s1[i] === s2[j]) i++;
+    }
+    return i === s1.length;
+  }
+
   function findBestNovelMatch(candidateTitle, novels) {
     const clean = ReaderDB.normalizeTitle(candidateTitle);
     if (!clean || !Array.isArray(novels) || !novels.length) return null;
@@ -340,11 +358,51 @@
       .filter((item) => item.score >= 0.65)
       .sort((a, b) => b.score - a.score);
 
-    if (!scored.length) return null;
-    if (scored.length === 1 || scored[0].score - scored[1].score >= 0.12) {
-      return scored[0].novel;
+    if (scored.length) {
+      if (scored.length === 1 || scored[0].score - scored[1].score >= 0.12) {
+        return scored[0].novel;
+      }
+      return null;
     }
+
+    if (clean.replace(/\s+/g, '').length >= 2) {
+      const subMatches = novels.filter((n) => isOrderedSubsequence(clean, n.title));
+      if (subMatches.length === 1) return subMatches[0];
+    }
+
     return null;
+  }
+
+  function inferTitleFromFirstBlock(payload) {
+    if (!payload || typeof payload !== 'object') return '';
+    const arr = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload.blocks)
+        ? payload.blocks
+        : Array.isArray(payload.paragraphs)
+          ? payload.paragraphs
+          : null;
+    if (!arr || !arr.length) return '';
+
+    const first = arr[0];
+    const rawZh = typeof first === 'string' ? first : first && typeof first.zh === 'string' ? first.zh : '';
+    if (!rawZh) return '';
+
+    const firstLine = rawZh
+      .replace(/<[^>]+>/g, '')
+      .normalize('NFC')
+      .trim()
+      .split(/\r?\n/)[0]
+      .trim();
+    if (!firstLine) return '';
+
+    const stripped = firstLine
+      .replace(/(?:[_\-\s·・:：]+)?第?\s*\d+\s*[話화회章回篇](?:[\s:：\-·・（(].*)?$/i, '')
+      .trim();
+
+    if (stripped.length < 2 || stripped.length > 50) return '';
+    if (/[。！？，]/.test(stripped)) return '';
+    return stripped;
   }
 
   function inferTitleFromFileName(fileName) {
@@ -377,26 +435,60 @@
       return true;
     };
 
-    if (kind === 'library') {
-      return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
-    }
-
-    if (kind === 'novel') {
-      const explicitId = payload.id ? String(payload.id).trim() : '';
-      const explicitTitle = String(payload.title || payload.novelTitle || '').normalize('NFC').trim();
-      const byId = explicitId ? novelById.get(explicitId) : null;
-      if (byId) {
-        return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
-      }
+    const bindNovelToPlaceholderIfUnique = (rawNovel) => {
+      if (!rawNovel || typeof rawNovel !== 'object') return rawNovel;
+      const explicitId = rawNovel.id ? String(rawNovel.id).trim() : '';
+      const explicitTitle = String(rawNovel.title || rawNovel.novelTitle || '').normalize('NFC').trim();
+      if (explicitId && novelById.has(explicitId)) return rawNovel;
 
       const byExactTitle = explicitTitle
         ? (novels || []).find((n) => ReaderDB.normalizeTitle(n.title) === ReaderDB.normalizeTitle(explicitTitle))
         : null;
       if (byExactTitle) {
-        return {
-          payloadForMerge: { ...payload, id: byExactTitle.id, preferTitle: true },
-          mergeOptions: { fileName: fileMeta?.name || '' }
+        return { ...rawNovel, id: byExactTitle.id, preferTitle: true };
+      }
+
+      if (explicitTitle) {
+        const placeholders = (novels || []).filter((n) => isFolderNovelPlaceholder(n.id));
+        const subMatched = placeholders.filter((n) => isOrderedSubsequence(n.title, explicitTitle));
+        if (subMatched.length === 1) {
+          return { ...rawNovel, id: subMatched[0].id, preferTitle: true };
+        }
+      }
+      return rawNovel;
+    };
+
+    if (kind === 'library') {
+      let mappedPayload = payload;
+      if (payload.library && Array.isArray(payload.library.novels)) {
+        mappedPayload = {
+          ...payload,
+          library: {
+            ...payload.library,
+            novels: payload.library.novels.map(bindNovelToPlaceholderIfUnique)
+          }
         };
+      } else if (Array.isArray(payload.novels)) {
+        mappedPayload = {
+          ...payload,
+          novels: payload.novels.map(bindNovelToPlaceholderIfUnique)
+        };
+      } else if (Array.isArray(payload)) {
+        mappedPayload = payload.map(bindNovelToPlaceholderIfUnique);
+      }
+      return { payloadForMerge: mappedPayload, mergeOptions: { fileName: fileMeta?.name || '' } };
+    }
+
+    if (kind === 'novel') {
+      const explicitId = payload.id ? String(payload.id).trim() : '';
+      const byId = explicitId ? novelById.get(explicitId) : null;
+      if (byId) {
+        return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
+      }
+
+      const bound = bindNovelToPlaceholderIfUnique(payload);
+      if (bound !== payload) {
+        return { payloadForMerge: bound, mergeOptions: { fileName: fileMeta?.name || '' } };
       }
 
       if (folder) {
@@ -453,8 +545,28 @@
           }
         };
       }
+    }
 
-      // Fuzzy match folder name against existing novels
+    // Try extracting full title from first block of a single-chapter JSON before fuzzy folder matching
+    if (kind === 'single-chapter') {
+      const firstBlockTitle = inferTitleFromFirstBlock(payload);
+      if (firstBlockTitle) {
+        const matchedByFirstBlock = findBestNovelMatch(firstBlockTitle, novels);
+        if (matchedByFirstBlock) {
+          return {
+            payloadForMerge: payload,
+            mergeOptions: {
+              activeNovelId: matchedByFirstBlock.id,
+              activeNovelTitle: matchedByFirstBlock.title,
+              fileName: fileMeta?.name || ''
+            }
+          };
+        }
+      }
+    }
+
+    if (folder) {
+      // Fuzzy match folder name (including unique ordered subsequence) against existing novels
       const matchedByFolder = findBestNovelMatch(folderTitle || folder, novels);
       if (matchedByFolder) {
         return {
@@ -885,6 +997,8 @@
     parseJsonContent,
     classifyCloudPayload,
     bigramSimilarity,
+    isOrderedSubsequence,
+    inferTitleFromFirstBlock,
     findBestNovelMatch,
     resolveTargetNovelForFile,
     gasPost,
