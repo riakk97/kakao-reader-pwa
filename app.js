@@ -122,6 +122,12 @@
     qtKo: document.getElementById('qt-ko'),
     qtZh: document.getElementById('qt-zh'),
     qtNote: document.getElementById('qt-note'),
+    btnSidebarMergeNovel: document.getElementById('btn-sidebar-merge-novel'),
+    btnMergeNovel: document.getElementById('btn-merge-novel'),
+    mergeNovelModal: document.getElementById('merge-novel-modal'),
+    mergeSourceTitle: document.getElementById('merge-source-title'),
+    mergeTargetSelect: document.getElementById('merge-target-select'),
+    btnConfirmMerge: document.getElementById('btn-confirm-merge'),
     inputImportLibrary: document.getElementById('input-import-library'),
     inputImportProgress: document.getElementById('input-import-progress'),
     toast: document.getElementById('toast')
@@ -559,6 +565,8 @@
   }
 
   function renderSidebar() {
+    const canMerge = novels.length >= 2 && Boolean(activeNovel);
+    el.btnSidebarMergeNovel?.classList.toggle('hidden', !canMerge);
     el.novelList.innerHTML = '';
     if (!novels.length) {
       el.novelList.innerHTML = '<li class="muted" style="padding:8px;">尚未匯入任何小說</li>';
@@ -867,6 +875,8 @@
   }
 
   function renderGlossaryTab() {
+    const canMerge = novels.length >= 2 && Boolean(activeNovel);
+    el.btnMergeNovel?.classList.toggle('hidden', !canMerge);
     if (!activeNovel) {
       el.metaTitle.value = '';
       el.metaGenre.value = '';
@@ -1300,6 +1310,24 @@ ${glossaryLines}`;
     }
     const totalChapters = novels.length ? `${novels.length} 部小說` : '空白書庫';
     el.storageUsageText.textContent = `目前本機狀態：${totalChapters}・已用空間 ${formatBytes(st.usageBytes)}`;
+  }
+
+  function openMergeNovelModal() {
+    if (!activeNovel || novels.length < 2) {
+      showToast('書架至少需要 2 部小說才能合併');
+      return;
+    }
+    el.mergeSourceTitle.textContent = activeNovel.title;
+    el.mergeTargetSelect.innerHTML = '';
+    novels
+      .filter((n) => n.id !== activeNovel.id)
+      .forEach((n) => {
+        const opt = document.createElement('option');
+        opt.value = n.id;
+        opt.textContent = n.title;
+        el.mergeTargetSelect.appendChild(opt);
+      });
+    el.mergeNovelModal.classList.remove('hidden');
   }
 
   async function openSettingsModal() {
@@ -2015,6 +2043,34 @@ ${glossaryLines}`;
       await ReaderDB.deleteNovel(activeNovel.id);
       await loadNovelContext(null);
       showToast('已刪除小說');
+    });
+
+    el.btnSidebarMergeNovel?.addEventListener('click', openMergeNovelModal);
+    el.btnMergeNovel?.addEventListener('click', openMergeNovelModal);
+    const closeMergeModal = () => el.mergeNovelModal?.classList.add('hidden');
+    document.getElementById('btn-close-merge-novel')?.addEventListener('click', closeMergeModal);
+    document.getElementById('btn-cancel-merge')?.addEventListener('click', closeMergeModal);
+    el.btnConfirmMerge?.addEventListener('click', async () => {
+      if (!activeNovel) return;
+      const targetId = el.mergeTargetSelect?.value;
+      if (!targetId || targetId === activeNovel.id) {
+        showToast('請選擇目標小說');
+        return;
+      }
+      el.btnConfirmMerge.disabled = true;
+      try {
+        await saveCurrentScrollNow();
+        const summary = await ReaderDB.mergeNovels(activeNovel.id, targetId);
+        closeMergeModal();
+        await loadNovelContext(targetId);
+        const delta = (summary.addedChapters || 0) + (summary.updatedChapters || 0);
+        const deltaText = delta > 0 ? `（+${delta} 話）` : '（已完成整併）';
+        showToast(`已將《${summary.sourceTitle}》合併至《${summary.targetTitle}》${deltaText}`, 4500);
+      } catch (err) {
+        showToast(`合併失敗：${err.message}`, 4000);
+      } finally {
+        el.btnConfirmMerge.disabled = false;
+      }
     });
 
     document.getElementById('btn-add-term').addEventListener('click', async () => {

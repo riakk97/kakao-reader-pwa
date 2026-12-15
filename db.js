@@ -393,11 +393,22 @@
           rawNovel.preferTitle === true && rawNovel.title && String(rawNovel.title).trim()
             ? String(rawNovel.title).trim()
             : targetNovel.title || rawTitle;
+        const mergedAliases = Array.from(
+          new Set(
+            [
+              ...(Array.isArray(targetNovel.aliases) ? targetNovel.aliases : []),
+              ...(Array.isArray(rawNovel.aliases) ? rawNovel.aliases : [])
+            ]
+              .map((a) => String(a || '').normalize('NFC').trim())
+              .filter(Boolean)
+          )
+        );
         const mergedNovel = {
           ...targetNovel,
           title: nextTitle,
           style: rawNovel.style ? String(rawNovel.style) : targetNovel.style || '',
           summary: rawNovel.summary ? String(rawNovel.summary) : targetNovel.summary || '',
+          ...(mergedAliases.length ? { aliases: mergedAliases } : {}),
           updatedAt: now
         };
         novelsToPut.push(mergedNovel);
@@ -407,11 +418,17 @@
       } else {
         stats.addedNovels++;
         targetNovelId = incomingId || uid('novel');
+        const initialAliases = Array.isArray(rawNovel.aliases)
+          ? Array.from(
+              new Set(rawNovel.aliases.map((a) => String(a || '').normalize('NFC').trim()).filter(Boolean))
+            )
+          : [];
         const newNovel = {
           id: targetNovelId,
           title: rawTitle,
           style: String(rawNovel.style || ''),
           summary: String(rawNovel.summary || ''),
+          ...(initialAliases.length ? { aliases: initialAliases } : {}),
           createdAt: rawNovel.createdAt || now,
           updatedAt: now
         };
@@ -1078,6 +1095,280 @@
     await txDone(tx);
   }
 
+  function computeNovelMerge({
+    sourceNovel,
+    targetNovel,
+    sourceChapters = [],
+    targetChapters = [],
+    sourceGlossary = [],
+    targetGlossary = [],
+    sourceProgress = null,
+    targetProgress = null,
+    manifestRecords = []
+  }) {
+    if (!sourceNovel || !targetNovel || !sourceNovel.id || !targetNovel.id) {
+      throw new Error('找不到來源或目標小說');
+    }
+    if (sourceNovel.id === targetNovel.id) {
+      throw new Error('來源小說與目標小說不可相同');
+    }
+
+    const now = Date.now();
+    const matchedManifest = (Array.isArray(manifestRecords) ? manifestRecords : []).filter(
+      (rec) =>
+        rec &&
+        (rec.novelId === sourceNovel.id || (Array.isArray(rec.novelIds) && rec.novelIds.includes(sourceNovel.id)))
+    );
+
+    const aliasCandidates = [
+      ...(Array.isArray(targetNovel.aliases) ? targetNovel.aliases : []),
+      ...(Array.isArray(sourceNovel.aliases) ? sourceNovel.aliases : []),
+      sourceNovel.title,
+      ...matchedManifest.map((rec) => rec.folder)
+    ];
+    const targetNormTitle = normalizeTitle(targetNovel.title);
+    const seenAlias = new Set();
+    const aliases = [];
+    for (const rawAlias of aliasCandidates) {
+      const clean = String(rawAlias || '').normalize('NFC').trim();
+      const norm = normalizeTitle(clean);
+      if (!clean || !norm || norm === targetNormTitle || seenAlias.has(norm)) continue;
+      seenAlias.add(norm);
+      aliases.push(clean);
+    }
+
+    const incomingNovel = {
+      id: targetNovel.id,
+      title: targetNovel.title,
+      style: targetNovel.style || sourceNovel.style || '',
+      summary: targetNovel.summary || sourceNovel.summary || '',
+      aliases,
+      chapters: (Array.isArray(sourceChapters) ? sourceChapters : []).map((c) => ({
+        id: c.id,
+        title: c.title,
+        sourceUrl: c.sourceUrl || '',
+        summary: c.summary || '',
+        paragraphs: Array.isArray(c.paragraphs) ? c.paragraphs : [],
+        createdAt: c.createdAt
+      })),
+      glossary: (Array.isArray(sourceGlossary) ? sourceGlossary : []).map((g) => ({
+        id: g.id,
+        ko: g.ko,
+        zh: g.zh,
+        note: g.note || ''
+      }))
+    };
+
+    const mergeRes = computeLibraryMerge(
+      {
+        novels: [targetNovel],
+        chapters: Array.isArray(targetChapters) ? targetChapters : [],
+        glossary: Array.isArray(targetGlossary) ? targetGlossary : []
+      },
+      [incomingNovel]
+    );
+
+    const mergedTargetNovel = {
+      ...(mergeRes.novelsToPut[0] || targetNovel),
+      aliases,
+      updatedAt: now
+    };
+
+    const targetKeyByMergeKey = new Map();
+    for (const ch of [...(targetChapters || []), ...mergeRes.chaptersToPut]) {
+      if (!ch || !ch.key) continue;
+      const mk = ch.mergeKey || buildChapterMergeKey(ch);
+      targetKeyByMergeKey.set(mk, ch.key);
+    }
+
+    const sourceKeyMap = new Map();
+    for (const sc of sourceChapters || []) {
+      if (!sc || !sc.key) continue;
+      const mk = sc.mergeKey || buildChapterMergeKey(sc);
+      const mapped =
+        targetKeyByMergeKey.get(mk) ||
+        (sc.key.startsWith(`${sourceNovel.id}::`)
+          ? `${targetNovel.id}::${sc.key.slice(sourceNovel.id.length + 2)}`
+          : `${targetNovel.id}::${mk}`);
+      sourceKeyMap.set(sc.key, mapped);
+    }
+
+    const remapChapterKey = (k) => {
+      if (!k) return null;
+      if (sourceKeyMap.has(k)) return sourceKeyMap.get(k);
+      if (k.startsWith(`${sourceNovel.id}::`)) {
+        return `${targetNovel.id}::${k.slice(sourceNovel.id.length + 2)}`;
+      }
+      return k;
+    };
+
+    const tProg = targetProgress || {
+      novelId: targetNovel.id,
+      lastChapterKey: null,
+      lastChapterTitle: '',
+      scrollMap: {},
+      bookmarks: [],
+      updatedAt: 0
+    };
+    const sProg = sourceProgress || { scrollMap: {}, bookmarks: [] };
+
+    const mergedScrollMap = { ...(tProg.scrollMap || {}) };
+    for (const [sKey, entry] of Object.entries(sProg.scrollMap || {})) {
+      const mappedKey = remapChapterKey(sKey);
+      if (mappedKey && !mergedScrollMap[mappedKey]) {
+        mergedScrollMap[mappedKey] = entry;
+      }
+    }
+
+    const targetBookmarks = Array.isArray(tProg.bookmarks) ? tProg.bookmarks : [];
+    const seenBmIds = new Set(targetBookmarks.map((b) => b && b.id).filter(Boolean));
+    const seenBmLocs = new Set(
+      targetBookmarks.map((b) => (b ? `${b.chapterKey}::${b.paragraphIdx ?? 0}` : '')).filter(Boolean)
+    );
+    const mergedBookmarks = [...targetBookmarks];
+    let addedBookmarks = 0;
+
+    for (const bm of Array.isArray(sProg.bookmarks) ? sProg.bookmarks : []) {
+      if (!bm || !bm.chapterKey) continue;
+      const nextKey = remapChapterKey(bm.chapterKey);
+      const locSig = `${nextKey}::${bm.paragraphIdx ?? 0}`;
+      if ((bm.id && seenBmIds.has(bm.id)) || seenBmLocs.has(locSig)) continue;
+      if (bm.id) seenBmIds.add(bm.id);
+      seenBmLocs.add(locSig);
+      mergedBookmarks.push({
+        ...bm,
+        chapterKey: nextKey
+      });
+      addedBookmarks++;
+    }
+    mergedBookmarks.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    const mergedProgress = {
+      novelId: targetNovel.id,
+      lastChapterKey: tProg.lastChapterKey || remapChapterKey(sProg.lastChapterKey) || null,
+      lastChapterTitle: tProg.lastChapterKey
+        ? tProg.lastChapterTitle || ''
+        : sProg.lastChapterTitle || tProg.lastChapterTitle || '',
+      scrollMap: mergedScrollMap,
+      bookmarks: mergedBookmarks,
+      updatedAt: now
+    };
+
+    const manifestToPut = matchedManifest.map((rec) => {
+      const rawIds = Array.isArray(rec.novelIds) && rec.novelIds.length ? rec.novelIds : [rec.novelId];
+      const nextIds = Array.from(
+        new Set(rawIds.filter(Boolean).map((nid) => (nid === sourceNovel.id ? targetNovel.id : nid)))
+      );
+      if (!nextIds.includes(targetNovel.id)) nextIds.unshift(targetNovel.id);
+      return {
+        ...rec,
+        novelId: rec.novelId === sourceNovel.id || !rec.novelId ? targetNovel.id : rec.novelId,
+        novelIds: nextIds,
+        updatedAt: now
+      };
+    });
+
+    return {
+      mergedTargetNovel,
+      chaptersToPut: mergeRes.chaptersToPut,
+      glossaryToPut: mergeRes.glossaryToPut,
+      mergedProgress,
+      manifestToPut,
+      summary: {
+        sourceNovelId: sourceNovel.id,
+        targetNovelId: targetNovel.id,
+        sourceTitle: sourceNovel.title,
+        targetTitle: mergedTargetNovel.title,
+        addedChapters: mergeRes.stats.addedChapters,
+        updatedChapters: mergeRes.stats.updatedChapters,
+        skippedChapters: mergeRes.stats.skippedChapters,
+        addedTerms: mergeRes.stats.addedTerms,
+        updatedTerms: mergeRes.stats.updatedTerms,
+        addedBookmarks,
+        reboundManifestCount: manifestToPut.length,
+        aliases
+      }
+    };
+  }
+
+  async function mergeNovels(sourceNovelId, targetNovelId) {
+    if (!sourceNovelId || !targetNovelId || sourceNovelId === targetNovelId) {
+      throw new Error('請選擇兩部不同的小說進行合併');
+    }
+    const [
+      sourceNovel,
+      targetNovel,
+      sourceChapters,
+      targetChapters,
+      sourceGlossary,
+      targetGlossary,
+      sourceProgress,
+      targetProgress,
+      manifestRecords
+    ] = await Promise.all([
+      getNovel(sourceNovelId),
+      getNovel(targetNovelId),
+      listChaptersByNovelFull(sourceNovelId),
+      listChaptersByNovelFull(targetNovelId),
+      listGlossary(sourceNovelId),
+      listGlossary(targetNovelId),
+      getProgress(sourceNovelId),
+      getProgress(targetNovelId),
+      listSyncManifest()
+    ]);
+
+    const res = computeNovelMerge({
+      sourceNovel,
+      targetNovel,
+      sourceChapters,
+      targetChapters,
+      sourceGlossary,
+      targetGlossary,
+      sourceProgress,
+      targetProgress,
+      manifestRecords
+    });
+
+    const db = await openDB();
+    const tx = db.transaction(
+      [STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      'readwrite'
+    );
+    const novelStore = tx.objectStore(STORES.NOVELS);
+    const chapterStore = tx.objectStore(STORES.CHAPTERS);
+    const glossaryStore = tx.objectStore(STORES.GLOSSARY);
+    const progressStore = tx.objectStore(STORES.PROGRESS);
+    const manifestStore = tx.objectStore(STORES.SYNC_MANIFEST);
+
+    novelStore.put(res.mergedTargetNovel);
+    res.chaptersToPut.forEach((c) => chapterStore.put(c));
+    res.glossaryToPut.forEach((g) => glossaryStore.put(g));
+    progressStore.put(res.mergedProgress);
+    res.manifestToPut.forEach((m) => manifestStore.put(m));
+
+    novelStore.delete(sourceNovelId);
+    progressStore.delete(sourceNovelId);
+
+    const deleteByNovel = (store) =>
+      new Promise((resolve, reject) => {
+        const req = store.index('by_novel').openCursor(IDBKeyRange.only(sourceNovelId));
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (cursor) {
+            cursor.delete();
+            cursor.continue();
+          } else {
+            resolve();
+          }
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+    await Promise.all([deleteByNovel(chapterStore), deleteByNovel(glossaryStore)]);
+    await txDone(tx);
+    return res.summary;
+  }
+
   async function clearSyncManifest() {
     const db = await openDB();
     const tx = db.transaction(STORES.SYNC_MANIFEST, 'readwrite');
@@ -1160,6 +1451,8 @@
     getSetting,
     setSetting,
     mergeLibraryPayload,
+    computeNovelMerge,
+    mergeNovels,
     exportProgressAndSettings,
     importProgressAndSettings,
     exportFullLibrary,

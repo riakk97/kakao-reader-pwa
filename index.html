@@ -36,7 +36,13 @@
       </div>
 
       <div class="sidebar-section">
-        <div class="section-label">我的書架</div>
+        <div class="section-label">
+          <span>我的書架</span>
+          <button id="btn-sidebar-merge-novel" class="section-action-btn hidden" type="button" title="將目前小說合併至其他小說">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+            <span>合併至…</span>
+          </button>
+        </div>
         <ul id="novel-list" class="novel-list"></ul>
       </div>
 
@@ -215,6 +221,10 @@
               <textarea id="meta-summary" rows="3" placeholder="可簡短記下目前劇情進度與人物關係..."></textarea>
             </div>
             <div class="actions-right">
+              <button id="btn-merge-novel" class="btn btn-sm btn-secondary hidden" type="button">
+                <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+                <span>合併至…</span>
+              </button>
               <button id="btn-delete-novel" class="btn btn-sm btn-danger-ghost">刪除此部小說</button>
             </div>
           </div>
@@ -662,6 +672,38 @@
       </div>
       <div class="modal-footer">
         <button id="btn-save-quick-term" class="btn btn-primary">加入詞彙表</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Merge Novel Modal -->
+  <div id="merge-novel-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 class="icon-heading">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+          <span>合併歸檔小說</span>
+        </h2>
+        <button id="btn-close-merge-novel" class="icon-btn" aria-label="關閉">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>來源小說（合併後將移除）</label>
+          <div id="merge-source-title" class="merge-source-pill"></div>
+        </div>
+        <div class="form-field">
+          <label for="merge-target-select">合併至目標小說</label>
+          <select id="merge-target-select"></select>
+        </div>
+        <p class="hint">
+          將無損併入章節、詞彙表與書籤（保留目標書既有閱讀進度與較完整話數標題），並自動將來源書的資料夾名稱與原書名綁定為目標書別名，後續雲端掃描不會再分裂。
+        </p>
+      </div>
+      <div class="modal-footer" style="gap: 8px;">
+        <button id="btn-cancel-merge" class="btn btn-secondary" type="button">取消</button>
+        <button id="btn-confirm-merge" class="btn btn-primary" type="button">確認合併歸檔</button>
       </div>
     </div>
   </div>

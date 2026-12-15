@@ -345,16 +345,29 @@
     return i === s1.length;
   }
 
+  function getNovelNames(novel) {
+    if (!novel || typeof novel !== 'object') return [];
+    const list = [novel.title, ...(Array.isArray(novel.aliases) ? novel.aliases : [])];
+    return Array.from(new Set(list.map((s) => String(s || '').normalize('NFC').trim()).filter(Boolean)));
+  }
+
   function findBestNovelMatch(candidateTitle, novels) {
     const clean = ReaderDB.normalizeTitle(candidateTitle);
     if (!clean || !Array.isArray(novels) || !novels.length) return null;
 
-    const exact = novels.filter((n) => ReaderDB.normalizeTitle(n.title) === clean);
-    if (exact.length === 1) return exact[0];
-    if (exact.length > 1) return exact[0];
+    const exactTitle = novels.filter((n) => ReaderDB.normalizeTitle(n.title) === clean);
+    if (exactTitle.length >= 1) return exactTitle[0];
+
+    const exactAlias = novels.filter((n) =>
+      (Array.isArray(n.aliases) ? n.aliases : []).some((a) => ReaderDB.normalizeTitle(a) === clean)
+    );
+    if (exactAlias.length === 1) return exactAlias[0];
 
     const scored = novels
-      .map((n) => ({ novel: n, score: bigramSimilarity(clean, n.title) }))
+      .map((n) => ({
+        novel: n,
+        score: Math.max(0, ...getNovelNames(n).map((name) => bigramSimilarity(clean, name)))
+      }))
       .filter((item) => item.score >= 0.65)
       .sort((a, b) => b.score - a.score);
 
@@ -366,7 +379,9 @@
     }
 
     if (clean.replace(/\s+/g, '').length >= 2) {
-      const subMatches = novels.filter((n) => isOrderedSubsequence(clean, n.title));
+      const subMatches = novels.filter((n) =>
+        getNovelNames(n).some((name) => isOrderedSubsequence(clean, name))
+      );
       if (subMatches.length === 1) return subMatches[0];
     }
 
@@ -441,11 +456,21 @@
       const explicitTitle = String(rawNovel.title || rawNovel.novelTitle || '').normalize('NFC').trim();
       if (explicitId && novelById.has(explicitId)) return rawNovel;
 
-      const byExactTitle = explicitTitle
-        ? (novels || []).find((n) => ReaderDB.normalizeTitle(n.title) === ReaderDB.normalizeTitle(explicitTitle))
+      const normExplicit = ReaderDB.normalizeTitle(explicitTitle);
+      const byExactTitle = normExplicit
+        ? (novels || []).find((n) => ReaderDB.normalizeTitle(n.title) === normExplicit)
         : null;
       if (byExactTitle) {
         return { ...rawNovel, id: byExactTitle.id, preferTitle: true };
+      }
+
+      const byExactAlias = normExplicit
+        ? (novels || []).find((n) =>
+            (Array.isArray(n.aliases) ? n.aliases : []).some((a) => ReaderDB.normalizeTitle(a) === normExplicit)
+          )
+        : null;
+      if (byExactAlias) {
+        return { ...rawNovel, id: byExactAlias.id };
       }
 
       if (explicitTitle) {
