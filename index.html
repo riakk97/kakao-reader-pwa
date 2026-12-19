@@ -109,6 +109,10 @@
             <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
             <span>翻譯</span>
           </button>
+          <button class="tab-btn" data-tab="tracker">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
+            <span>追更</span>
+          </button>
         </nav>
 
         <div class="topbar-right">
@@ -355,6 +359,26 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Capture & Update Tracker Dashboard -->
+      <section id="tab-tracker" class="tab-panel">
+        <div class="panel-container">
+          <div class="card">
+            <div class="card-header" style="margin-bottom: 6px;">
+              <h2>抓檔與追更儀表板</h2>
+              <button id="btn-sync-tracker" class="btn btn-sm btn-primary" type="button">
+                <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                <span>同步追更狀態</span>
+              </button>
+            </div>
+            <p id="tracker-meta-text" class="hint">尚未同步本機掃描結果。在電腦執行「更新小說進度儀表板.command」後，點右上角按鈕即可更新。</p>
+          </div>
+
+          <div id="tracker-summary" class="tracker-summary-grid hidden"></div>
+          <div id="tracker-filters" class="tracker-filters hidden" role="group" aria-label="狀態篩選"></div>
+          <div id="tracker-novel-list" class="tracker-novel-list"></div>
         </div>
       </section>
     </main>

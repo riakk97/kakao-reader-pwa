@@ -26,6 +26,8 @@
   let aiSettings = { apiKey: '', model: 'gemini-2.5-flash' };
   let cloudSyncSettings = { gasUrl: '', token: '' };
   let cloudSyncRunning = false;
+  let trackerSyncRunning = false;
+  let trackerFilter = 'all';
 
   let pendingMedia = [];
   let pendingNewTerms = [];
@@ -130,6 +132,11 @@
     btnConfirmMerge: document.getElementById('btn-confirm-merge'),
     inputImportLibrary: document.getElementById('input-import-library'),
     inputImportProgress: document.getElementById('input-import-progress'),
+    btnSyncTracker: document.getElementById('btn-sync-tracker'),
+    trackerMetaText: document.getElementById('tracker-meta-text'),
+    trackerSummary: document.getElementById('tracker-summary'),
+    trackerFilters: document.getElementById('tracker-filters'),
+    trackerNovelList: document.getElementById('tracker-novel-list'),
     toast: document.getElementById('toast')
   };
 
@@ -146,7 +153,11 @@
     check: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
     cloudSync: '<path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/><path d="M12 12v5"/><path d="m9.5 14.5 2.5 2.5 2.5-2.5"/>',
-    refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>'
+    refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    externalLink: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    chart: '<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>'
   };
 
   function iconSvg(name, extraClass = '') {
@@ -426,6 +437,8 @@
     });
     if (tabName === 'reader' && isPagedMode()) {
       requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+    } else if (tabName === 'tracker') {
+      renderTrackerTab();
     }
   }
 
@@ -1342,6 +1355,412 @@ ${glossaryLines}`;
     el.settingsModal.classList.remove('hidden');
   }
 
+  function copyToClipboard(text, successMsg) {
+    const value = String(text || '');
+    if (!value) return;
+    const msg = successMsg || `已複製：${value}`;
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(msg);
+      } catch {
+        showToast('複製失敗，請手動選取文字');
+      }
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(() => showToast(msg)).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function matchesTrackerFilter(n, filter) {
+    if (filter === 'update') return Boolean(n.hasUpdate);
+    if (filter === 'missing') return (n.missingCount || 0) > 0;
+    if (filter === 'untranslated') return (n.untranslatedCount || 0) > 0;
+    return true;
+  }
+
+  function buildMissingDetailHtml(n) {
+    const unit = escapeHtml(n.unit || '話');
+    const isVol = n.numberingMode === 'volume_episode';
+    const blocks = [];
+
+    if (isVol && n.volumeSummary && Array.isArray(n.volumeSummary.volumes)) {
+      const volsWithMissing = n.volumeSummary.volumes.filter((v) => (v.missingCount || 0) > 0);
+      volsWithMissing.forEach((v) => {
+        const ranges = Array.isArray(v.missingRanges) ? v.missingRanges : [];
+        const chips = [];
+        const useIndividual = (v.missingCount || 0) <= 60;
+        ranges.forEach((r) => {
+          if (useIndividual) {
+            for (let i = r.start; i <= r.end; i++) {
+              chips.push(`<span class="tracker-missing-chip">${i}${unit}</span>`);
+            }
+          } else {
+            const label = r.start === r.end ? `${r.start}${unit}` : `${r.start}–${r.end}${unit}`;
+            chips.push(`<span class="tracker-missing-chip">${label}</span>`);
+          }
+        });
+        blocks.push(`
+          <div class="tracker-missing-group">
+            <div class="tracker-missing-group-title">第 ${v.volume} 卷缺 ${v.missingCount} ${unit}（${escapeHtml(v.missingText || '')}）</div>
+            <div class="tracker-missing-chips">${chips.join('')}</div>
+          </div>
+        `);
+      });
+    } else {
+      const ranges = Array.isArray(n.missingRanges) ? n.missingRanges : [];
+      const chips = [];
+      const useIndividual = (n.missingCount || 0) <= 80;
+      ranges.forEach((r) => {
+        if (useIndividual) {
+          for (let i = r.start; i <= r.end; i++) {
+            chips.push(`<span class="tracker-missing-chip">${i}</span>`);
+          }
+        } else {
+          const label = r.start === r.end ? `${r.start}${unit}` : `${r.start}–${r.end}${unit}`;
+          chips.push(`<span class="tracker-missing-chip">${label}</span>`);
+        }
+      });
+      if (chips.length) {
+        blocks.push(`
+          <div class="tracker-missing-group">
+            <div class="tracker-missing-group-title">缺漏區間明細（共 ${n.missingCount} ${unit}）</div>
+            <div class="tracker-missing-chips">${chips.join('')}</div>
+          </div>
+        `);
+      }
+    }
+
+    return `
+      <div class="tracker-missing-detail hidden">
+        ${blocks.join('') || `<div class="hint">${escapeHtml(n.missingText || '')}</div>`}
+        <div class="tracker-missing-detail-foot">
+          <button class="btn btn-sm btn-secondary" type="button" data-copy-text="${escapeHtml(n.missingText || '')}">
+            ${iconSvg('copy', 'ui-ico-sm')}
+            <span>複製完整缺話範圍</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTrackerTab() {
+    if (!el.trackerNovelList || !el.trackerMetaText || !el.trackerSummary) return;
+
+    const data = ReaderSync.loadTrackerStatus();
+    if (!data || !Array.isArray(data.novels)) {
+      el.trackerSummary.classList.add('hidden');
+      el.trackerSummary.innerHTML = '';
+      if (el.trackerFilters) {
+        el.trackerFilters.classList.add('hidden');
+        el.trackerFilters.innerHTML = '';
+      }
+      el.trackerMetaText.textContent =
+        '尚未同步本機掃描結果。請先於設定中填入雲端同步（GAS）資訊，並在電腦產生狀態檔後點右上角「同步追更狀態」。';
+      el.trackerNovelList.innerHTML = `
+        <div class="card tracker-empty-card">
+          <div class="empty-icon">${iconSvg('chart', 'ui-ico-xl')}</div>
+          <p class="hint" style="margin-top: 8px;">目前本機沒有追更狀態快取。點擊上方「同步追更狀態」即可快速讀取最新掃描結果。</p>
+        </div>
+      `;
+      return;
+    }
+
+    const s = data.summary || {};
+    const allNovels = data.novels;
+    const modeNote = data.webChecked ? '已核對線上最新' : '離線掃描模式';
+    el.trackerMetaText.textContent = `最後掃描：${data.generatedAtLabel || '未知'}（${modeNote}）`;
+
+    el.trackerSummary.classList.remove('hidden');
+    el.trackerSummary.innerHTML = `
+      <div class="tracker-stat-card">
+        <div class="tracker-stat-lbl">追蹤作品數</div>
+        <div class="tracker-stat-val">${Number(s.novelCount || allNovels.length)}</div>
+      </div>
+      <div class="tracker-stat-card">
+        <div class="tracker-stat-lbl">待補抓缺話</div>
+        <div class="tracker-stat-val ${s.totalMissing ? 'is-danger' : ''}">${Number(s.totalMissing || 0)}</div>
+      </div>
+      <div class="tracker-stat-card">
+        <div class="tracker-stat-lbl">待翻譯 PDF</div>
+        <div class="tracker-stat-val ${s.totalUntranslated ? 'is-warn' : ''}">${Number(s.totalUntranslated || 0)}</div>
+      </div>
+      <div class="tracker-stat-card">
+        <div class="tracker-stat-lbl">線上新更新</div>
+        <div class="tracker-stat-val ${s.totalNewEpisodes ? 'is-primary' : ''}">${s.totalNewEpisodes ? '+' + Number(s.totalNewEpisodes) : '0'}</div>
+      </div>
+    `;
+
+    if (el.trackerFilters) {
+      el.trackerFilters.classList.remove('hidden');
+      const filterDefs = [
+        { id: 'all', label: '全部', count: allNovels.length },
+        { id: 'update', label: '有新話', count: allNovels.filter((n) => n.hasUpdate).length },
+        { id: 'missing', label: '有缺話', count: allNovels.filter((n) => (n.missingCount || 0) > 0).length },
+        { id: 'untranslated', label: '待翻譯', count: allNovels.filter((n) => (n.untranslatedCount || 0) > 0).length }
+      ];
+      el.trackerFilters.innerHTML = filterDefs
+        .map(
+          (f) => `
+          <button class="tracker-filter-btn ${trackerFilter === f.id ? 'active' : ''}" type="button" data-tracker-filter="${f.id}">
+            <span>${f.label}</span>
+            <span class="tracker-filter-count">${f.count}</span>
+          </button>
+        `
+        )
+        .join('');
+      el.trackerFilters.querySelectorAll('[data-tracker-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          trackerFilter = btn.dataset.trackerFilter || 'all';
+          renderTrackerTab();
+        });
+      });
+    }
+
+    const filtered = allNovels.filter((n) => matchesTrackerFilter(n, trackerFilter));
+    el.trackerNovelList.innerHTML = '';
+
+    if (!filtered.length) {
+      el.trackerNovelList.innerHTML = `
+        <div class="card tracker-empty-card">
+          <p class="hint">目前篩選條件下沒有符合的作品。</p>
+        </div>
+      `;
+      return;
+    }
+
+    filtered.forEach((n) => {
+      const card = document.createElement('article');
+      card.className = 'card tracker-novel-card';
+      const isVol = n.numberingMode === 'volume_episode';
+      const unit = String(n.unit || '話');
+      const remote = n.remote || {};
+
+      const badgesHtml = (Array.isArray(n.badges) ? n.badges : [])
+        .map((b) => `<span class="tracker-badge ${escapeHtml(b.type || 'ok')}">${escapeHtml(b.text || '')}</span>`)
+        .join('');
+
+      const subParts = [];
+      if (n.koTitle) subParts.push(escapeHtml(n.koTitle));
+      if (Array.isArray(n.folders) && n.folders.length) {
+        subParts.push(`資料夾：${n.folders.map((f) => escapeHtml(f)).join(' / ')}`);
+      }
+
+      const remoteParts = [];
+      if (remote.latestLabel) remoteParts.push(String(remote.latestLabel));
+      if (remote.onIssue) remoteParts.push(String(remote.onIssue));
+      const remoteDisplay = remoteParts.length
+        ? `${remoteParts.join(' · ')}${remote.cached ? '（快取）' : ''}`
+        : remote.error
+          ? '未取得'
+          : '—';
+
+      const maxCapDisplay = n.maxCapturedLabel || `第 ${Number(n.maxCaptured || 0)} ${unit}`;
+      const jsonDisplay = isVol
+        ? `${Number(n.jsonCount || 0)} ${unit}${n.maxJsonLabel ? `（至 ${n.maxJsonLabel}）` : ''}`
+        : `${Number(n.jsonCount || 0)} ${unit}（最高 ${Number(n.maxJson || 0)}）`;
+      const pdfDisplay = isVol
+        ? `${Number(n.pdfCount || 0)} 份${n.maxPdfLabel ? `（至 ${n.maxPdfLabel}）` : ''}`
+        : `${Number(n.pdfCount || 0)} 份（最高 ${Number(n.maxPdf || 0)}）`;
+
+      const alerts = [];
+      if (n.hasUpdate && typeof remote.latestEpisode === 'number') {
+        const startNew = Number(n.maxCaptured || 0) + 1;
+        const endNew = remote.latestEpisode;
+        const rangeStr = startNew === endNew ? `${startNew}` : `${startNew}-${endNew}`;
+        alerts.push(`
+          <div class="tracker-alert update">
+            <div class="tracker-alert-main">
+              <strong>有新話更新：</strong>線上最新第 ${endNew} ${escapeHtml(unit)}（未抓 ${Number(n.newEpisodesCount || 0)} ${escapeHtml(unit)}：${startNew}–${endNew}）
+            </div>
+            <div class="tracker-alert-actions">
+              <button class="btn btn-sm btn-secondary" type="button" data-copy-text="${escapeHtml(rangeStr)}">
+                ${iconSvg('copy', 'ui-ico-sm')}
+                <span>複製新話</span>
+              </button>
+            </div>
+          </div>
+        `);
+      }
+
+      if ((n.missingCount || 0) > 0) {
+        alerts.push(`
+          <div class="tracker-alert missing tracker-alert-missing">
+            <div class="tracker-alert-row">
+              <div class="tracker-alert-main">
+                <strong>中間缺話（共 ${Number(n.missingCount)} ${escapeHtml(unit)}）：</strong>${escapeHtml(n.missingText || '')}
+              </div>
+              <div class="tracker-alert-actions">
+                <button class="btn btn-sm btn-secondary" type="button" data-copy-text="${escapeHtml(n.missingText || '')}">
+                  ${iconSvg('copy', 'ui-ico-sm')}
+                  <span>複製缺話</span>
+                </button>
+                <button class="btn btn-sm btn-secondary" type="button" data-toggle-missing aria-expanded="false">
+                  ${iconSvg('chevronDown', 'ui-ico-sm tracker-chevron')}
+                  <span>缺話詳情</span>
+                </button>
+              </div>
+            </div>
+            ${buildMissingDetailHtml(n)}
+          </div>
+        `);
+      }
+
+      if ((n.untranslatedCount || 0) > 0) {
+        alerts.push(`
+          <div class="tracker-alert untranslated">
+            <div class="tracker-alert-main">
+              <strong>已抓 PDF 待翻譯（共 ${Number(n.untranslatedCount)} ${escapeHtml(unit)}）：</strong>${escapeHtml(n.untranslatedText || '')}
+            </div>
+          </div>
+        `);
+      }
+
+      if (isVol && remote.totalVolumes) {
+        alerts.push(`
+          <div class="tracker-alert info">
+            <div class="tracker-alert-main">
+              <strong>單行本分卷進度：</strong>本機至「${escapeHtml(maxCapDisplay)}」（共 ${Number(n.capturedCount || 0)} ${escapeHtml(unit)}）· 線上${escapeHtml(remote.latestLabel || `共 ${remote.totalVolumes} 卷`)}
+            </div>
+          </div>
+        `);
+      }
+
+      if (Array.isArray(n.smallPdfs) && n.smallPdfs.length > 0) {
+        const listTxt = n.smallPdfs.map((sp) => `${escapeHtml(sp.label)}${escapeHtml(unit)} (${sp.sizeKB} KB)`).join('、');
+        alerts.push(`
+          <div class="tracker-alert info">
+            <div class="tracker-alert-main">
+              <strong>過小 PDF 提醒：</strong>${listTxt}
+            </div>
+          </div>
+        `);
+      }
+
+      if (n.hasSplitFolders && Array.isArray(n.folders) && n.folders.length > 1) {
+        alerts.push(`
+          <div class="tracker-alert info">
+            <div class="tracker-alert-main">
+              <strong>資料夾合併掃描：</strong>${n.folders.map((f) => escapeHtml(f)).join(' ＋ ')}
+            </div>
+          </div>
+        `);
+      }
+
+      if (n.note) {
+        alerts.push(`<div class="tracker-alert info"><div class="tracker-alert-main">${escapeHtml(n.note)}</div></div>`);
+      }
+
+      const safeUrl = typeof remote.url === 'string' && /^https?:\/\//i.test(remote.url) ? remote.url : '';
+      const footMeta = [`最近異動：${n.lastFileModified || '—'}`];
+      if (remote.lastUpdated) footMeta.push(`線上更新：${remote.lastUpdated}`);
+
+      card.innerHTML = `
+        <div class="tracker-card-top">
+          <div class="tracker-card-head">
+            <h3 class="tracker-card-title">${escapeHtml(n.title || '')}</h3>
+            ${subParts.length ? `<div class="tracker-card-sub">${subParts.join(' · ')}</div>` : ''}
+          </div>
+          <div class="tracker-badges">${badgesHtml}</div>
+        </div>
+
+        <div class="tracker-metrics">
+          <div class="tracker-metric">
+            <div class="tracker-metric-k">最高已抓到</div>
+            <div class="tracker-metric-v">${escapeHtml(maxCapDisplay)}</div>
+          </div>
+          <div class="tracker-metric">
+            <div class="tracker-metric-k">已翻 JSON</div>
+            <div class="tracker-metric-v">${escapeHtml(jsonDisplay)}</div>
+          </div>
+          <div class="tracker-metric">
+            <div class="tracker-metric-k">本機 PDF</div>
+            <div class="tracker-metric-v">${escapeHtml(pdfDisplay)}</div>
+          </div>
+          <div class="tracker-metric">
+            <div class="tracker-metric-k">${isVol ? '線上單行本' : '線上最新'}</div>
+            <div class="tracker-metric-v">${escapeHtml(remoteDisplay)}</div>
+          </div>
+        </div>
+
+        ${alerts.length ? `<div class="tracker-alerts">${alerts.join('')}</div>` : ''}
+
+        <div class="tracker-card-foot">
+          <span class="tracker-foot-meta">${escapeHtml(footMeta.join(' · '))}</span>
+          ${
+            safeUrl
+              ? `<a class="btn btn-sm btn-secondary tracker-ext-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${iconSvg('externalLink', 'ui-ico-sm')}<span>前往作品頁</span></a>`
+              : ''
+          }
+        </div>
+      `;
+
+      card.querySelectorAll('[data-copy-text]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          copyToClipboard(btn.dataset.copyText, `已複製：${btn.dataset.copyText}`);
+        });
+      });
+
+      card.querySelectorAll('[data-toggle-missing]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const box = btn.closest('.tracker-alert-missing');
+          const detail = box?.querySelector('.tracker-missing-detail');
+          if (!detail) return;
+          const isHidden = detail.classList.toggle('hidden');
+          btn.setAttribute('aria-expanded', String(!isHidden));
+          btn.classList.toggle('is-open', !isHidden);
+          const lbl = btn.querySelector('span');
+          if (lbl) lbl.textContent = isHidden ? '缺話詳情' : '收合詳情';
+        });
+      });
+
+      el.trackerNovelList.appendChild(card);
+    });
+  }
+
+  async function syncTrackerOnlyAction() {
+    if (trackerSyncRunning) return;
+    const gasUrl = String(cloudSyncSettings.gasUrl || '').trim();
+    const token = String(cloudSyncSettings.token || '').trim();
+    if (!gasUrl || !token) {
+      showToast('請先設定 GAS Web App 網址與存取密鑰（Token）');
+      await openSettingsModal();
+      if (!gasUrl) el.settingGasUrl.focus();
+      else el.settingGasToken?.focus();
+      return;
+    }
+
+    trackerSyncRunning = true;
+    const btn = el.btnSyncTracker;
+    const ico = btn?.querySelector('.ui-ico');
+    const lbl = btn?.querySelector('span');
+    if (btn) btn.disabled = true;
+    if (ico) ico.classList.add('is-spinning');
+    if (lbl) lbl.textContent = '同步中…';
+
+    try {
+      await ReaderSync.fetchTrackerStatusOnly({ gasUrl, token });
+      renderTrackerTab();
+      showToast('已更新追更儀表板狀態');
+    } catch (err) {
+      showToast(`同步追更失敗：${err.message}`, 4500);
+    } finally {
+      trackerSyncRunning = false;
+      if (btn) btn.disabled = false;
+      if (ico) ico.classList.remove('is-spinning');
+      if (lbl) lbl.textContent = '同步追更狀態';
+    }
+  }
+
   function setCloudSyncBusy(busy, label = '掃描雲端更新') {
     cloudSyncRunning = busy;
     if (el.btnCloudSync) {
@@ -1402,6 +1821,7 @@ ${glossaryLines}`;
       const targetNovelId = hadActiveNovel ? prevNovelId : result.primaryNovelId;
       const keepChapterKey = hadActiveNovel && targetNovelId === prevNovelId ? prevChapterKey : null;
       await loadNovelContext(targetNovelId, keepChapterKey);
+      renderTrackerTab();
 
       if (!el.settingsModal.classList.contains('hidden') && el.cloudSyncMetaText) {
         const manifestList = await ReaderDB.listSyncManifest();
@@ -2153,6 +2573,10 @@ ${glossaryLines}`;
       runCloudSyncAction({ force: false });
     });
 
+    el.btnSyncTracker?.addEventListener('click', () => {
+      syncTrackerOnlyAction();
+    });
+
     el.btnForceCloudSync?.addEventListener('click', async () => {
       cloudSyncSettings = ReaderSync.saveConfig({
         gasUrl: el.settingGasUrl.value,
@@ -2222,6 +2646,7 @@ ${glossaryLines}`;
     applySettingsToUI();
     bindEvents();
     await loadNovelContext(uiSettings.activeNovelId);
+    renderTrackerTab();
   }
 
   init().catch((err) => {

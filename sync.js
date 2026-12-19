@@ -8,6 +8,8 @@
   'use strict';
 
   const STORAGE_KEY = 'kkp_cloud_sync_config';
+  const TRACKER_STORAGE_KEY = 'kkp_tracker_status_cache';
+  const TRACKER_FILE_PATTERN = /kkp_tracker_status\.json$/i;
   const MAX_BATCH_FILES = 15;
   const MAX_BATCH_BYTES = 4 * 1024 * 1024; // 4 MB
   const MAX_TRUNCATION_ROUNDS = 24;
@@ -42,6 +44,30 @@
       // Ignore storage quota errors in restricted mode
     }
     return clean;
+  }
+
+  function loadTrackerStatus() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(TRACKER_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.format === 'kkp-tracker-status-v1' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveTrackerStatus(payload) {
+    if (!payload || typeof payload !== 'object' || payload.format !== 'kkp-tracker-status-v1') return null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(TRACKER_STORAGE_KEY, JSON.stringify(payload));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    return payload;
   }
 
   function normalizeFolderName(folder) {
@@ -204,6 +230,10 @@
 
     if (payload.format === 'kkp-reader-progress-v1') {
       return { kind: 'ignored', reason: 'progress_backup' };
+    }
+
+    if (payload.format === 'kkp-tracker-status-v1') {
+      return { kind: 'tracker-status' };
     }
 
     if (payload.library && Array.isArray(payload.library.novels)) {
@@ -791,6 +821,7 @@
     let updatedChapters = 0;
     let addedTerms = 0;
     let updatedTerms = 0;
+    let trackerUpdated = false;
 
     while (queue.length > 0) {
       const batch = queue.shift();
@@ -874,6 +905,32 @@
         }
 
         const classification = classifyCloudPayload(payload);
+        if (classification.kind === 'tracker-status') {
+          saveTrackerStatus(payload);
+          trackerUpdated = true;
+          const trackerRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'tracker-status',
+            status: 'synced',
+            updatedAt: Date.now()
+          };
+          await db.putSyncManifestBatch([trackerRec]);
+          manifestById.set(fid, trackerRec);
+          syncedCount++;
+          onProgress({
+            phase: 'downloading',
+            message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
+            current: processedCount,
+            total: totalPending
+          });
+          continue;
+        }
         if (classification.kind === 'ignored') {
           const ignoredRec = {
             fileId: fid,
@@ -1001,15 +1058,68 @@
       updatedChapters,
       addedTerms,
       updatedTerms,
+      trackerUpdated,
       primaryNovelId: primaryNovelId || currentNovels[0]?.id || null,
       byNovel
     };
     result.summaryText = formatSyncSummary(result);
+    if (trackerUpdated && result.summaryText === '目前已是最新') {
+      result.summaryText = '已更新追更儀表板狀態';
+    }
     return result;
+  }
+
+  async function fetchTrackerStatusOnly(options = {}) {
+    const gasUrl = String(options.gasUrl || '').trim();
+    const token = String(options.token || '').trim();
+    const fetchImpl = options.fetchImpl;
+    if (!gasUrl) throw new Error('請先設定 GAS Web App 網址');
+    if (!token) throw new Error('請先設定存取密鑰（Token）');
+
+    const manifestRes = await gasPost(fetchImpl, gasUrl, { token, action: 'manifest' });
+    const remoteFiles = Array.isArray(manifestRes.files)
+      ? manifestRes.files
+      : Array.isArray(manifestRes.items)
+        ? manifestRes.items
+        : [];
+
+    const candidates = remoteFiles
+      .filter((f) => f && f.id && TRACKER_FILE_PATTERN.test(String(f.name || '').normalize('NFC')))
+      .sort((a, b) => Date.parse(b.modifiedTime || '') - Date.parse(a.modifiedTime || ''));
+
+    if (!candidates.length) {
+      throw new Error('雲端尚未找到 kkp_tracker_status.json，請先在電腦執行「更新小說進度儀表板.command」並等待 Google Drive 同步。');
+    }
+
+    const target = candidates[0];
+    const batchRes = await gasPost(fetchImpl, gasUrl, {
+      token,
+      action: 'batch',
+      ids: [String(target.id)]
+    });
+    const rawItems = Array.isArray(batchRes.items)
+      ? batchRes.items
+      : Array.isArray(batchRes.files)
+        ? batchRes.files
+        : [];
+    const item = rawItems.find((it) => it && String(it.id) === String(target.id)) || rawItems[0];
+    if (!item) throw new Error('無法讀取追更狀態檔內容');
+
+    const rawBody = item.content !== undefined ? item.content : item.data !== undefined ? item.data : item;
+    const payload = parseJsonContent(rawBody);
+    if (!payload || payload.format !== 'kkp-tracker-status-v1') {
+      throw new Error('追更狀態檔格式不符');
+    }
+    saveTrackerStatus(payload);
+    return payload;
   }
 
   return {
     STORAGE_KEY,
+    TRACKER_STORAGE_KEY,
+    loadTrackerStatus,
+    saveTrackerStatus,
+    fetchTrackerStatusOnly,
     MAX_BATCH_FILES,
     MAX_BATCH_BYTES,
     loadConfig,
