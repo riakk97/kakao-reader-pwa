@@ -86,7 +86,7 @@
       };
     }
     const block = p || {};
-    return {
+    const out = {
       type: block.type || 'paragraph',
       align: block.align || 'left',
       italic: Boolean(block.italic),
@@ -94,6 +94,13 @@
       ko: typeof block.ko === 'string' ? block.ko : '',
       zh: typeof block.zh === 'string' ? block.zh : ''
     };
+    if (out.type === 'image' || (typeof block.src === 'string' && block.src.trim())) {
+      out.type = 'image';
+      out.src = typeof block.src === 'string' ? block.src.trim() : '';
+      if (typeof block.alt === 'string' && block.alt) out.alt = block.alt;
+      if (typeof block.caption === 'string' && block.caption) out.caption = block.caption;
+    }
+    return out;
   }
 
   function chapterContentSignature(ch) {

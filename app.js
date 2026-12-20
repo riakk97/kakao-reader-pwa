@@ -137,6 +137,14 @@
     trackerSummary: document.getElementById('tracker-summary'),
     trackerFilters: document.getElementById('tracker-filters'),
     trackerNovelList: document.getElementById('tracker-novel-list'),
+    imageLightbox: document.getElementById('image-lightbox'),
+    lightboxImg: document.getElementById('lightbox-img'),
+    lightboxCaptionWrap: document.getElementById('lightbox-caption-wrap'),
+    lightboxCaptionZh: document.getElementById('lightbox-caption-zh'),
+    lightboxCaptionActions: document.getElementById('lightbox-caption-actions'),
+    lightboxCaptionKo: document.getElementById('lightbox-caption-ko'),
+    btnLightboxToggleKo: document.getElementById('btn-lightbox-toggle-ko'),
+    btnCloseLightbox: document.getElementById('btn-close-lightbox'),
     toast: document.getElementById('toast')
   };
 
@@ -182,6 +190,42 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function isSafeImageSrc(src) {
+    const s = String(src || '').trim();
+    return /^data:image\/[a-z0-9.+-]+;base64,/i.test(s) || /^https?:\/\//i.test(s) || /^\.\//.test(s);
+  }
+
+  function openImageLightbox(block) {
+    if (!el.imageLightbox || !el.lightboxImg || !block || !isSafeImageSrc(block.src)) return;
+    el.lightboxImg.src = block.src;
+    el.lightboxImg.alt = block.alt || block.caption || '章節插圖';
+    const zhText = (block.caption || block.zh || '').trim();
+    const koText = (block.ko || '').trim();
+    if (zhText || koText) {
+      el.lightboxCaptionWrap.classList.remove('hidden');
+      el.lightboxCaptionZh.innerHTML = zhText ? renderRichText(zhText) : '';
+      el.lightboxCaptionZh.classList.toggle('hidden', !zhText);
+      if (koText) {
+        el.lightboxCaptionActions.classList.remove('hidden');
+        el.lightboxCaptionKo.innerHTML = renderRichText(koText);
+        el.lightboxCaptionKo.classList.add('hidden');
+        el.btnLightboxToggleKo.textContent = '顯示圖片韓文原文';
+      } else {
+        el.lightboxCaptionActions.classList.add('hidden');
+        el.lightboxCaptionKo.classList.add('hidden');
+      }
+    } else {
+      el.lightboxCaptionWrap.classList.add('hidden');
+    }
+    el.imageLightbox.classList.remove('hidden');
+  }
+
+  function closeImageLightbox() {
+    if (!el.imageLightbox) return;
+    el.imageLightbox.classList.add('hidden');
+    if (el.lightboxImg) el.lightboxImg.src = '';
   }
 
   // Safely render whitelisted inline formatting tags (<alert>, <red>, <i>, <b>, <s>) & newlines
@@ -767,6 +811,28 @@
 
       const showKo = mode === 'bilingual';
       const hasKoTap = mode === 'tap' && p.ko;
+      const inlineKoBtn =
+        paged && hasKoTap
+          ? `<button class="para-ko-btn" type="button" aria-label="展開韓文原文" title="展開／收合韓文原文">${iconSvg('translate', 'ui-ico-sm')}</button>`
+          : '';
+
+      if (bType === 'image' && isSafeImageSrc(p.src)) {
+        const captionText = p.caption || p.zh || '';
+        const imgClasses = ['para-block', 'block-image'];
+        if (hasKoTap) imgClasses.push(paged ? 'has-ko' : 'tappable');
+        html += `
+          <div class="${imgClasses.join(' ')}" data-idx="${idx}">
+            <div class="chapter-img-frame" data-img-idx="${idx}">
+              <img class="chapter-img" src="${escapeHtml(p.src)}" alt="${escapeHtml(p.alt || captionText || '章節插圖')}" loading="eager" decoding="async" />
+              <span class="chapter-img-zoom-hint">點擊放大</span>
+            </div>
+            ${captionText ? `<div class="chapter-img-caption">${renderRichText(captionText)}${inlineKoBtn}</div>` : (inlineKoBtn ? `<div class="chapter-img-caption">${inlineKoBtn}</div>` : '')}
+            ${p.ko && mode !== 'zh-only' ? `<div class="para-ko ${showKo ? '' : 'hidden'}">${renderRichText(p.ko)}</div>` : ''}
+          </div>
+        `;
+        return;
+      }
+
       const classes = ['para-block'];
       if (hasKoTap) {
         classes.push(paged ? 'has-ko' : 'tappable');
@@ -777,11 +843,6 @@
       if (p.align === 'center') classes.push('align-center');
       if (p.italic) classes.push('is-italic');
       if (p.bold) classes.push('is-bold');
-
-      const inlineKoBtn =
-        paged && hasKoTap
-          ? `<button class="para-ko-btn" type="button" aria-label="展開韓文原文" title="展開／收合韓文原文">${iconSvg('translate', 'ui-ico-sm')}</button>`
-          : '';
 
       html += `
         <div class="${classes.join(' ')}" data-idx="${idx}">
@@ -796,6 +857,25 @@
     }
 
     el.readerContent.innerHTML = html;
+
+    el.readerContent.querySelectorAll('.chapter-img-frame').forEach((frame) => {
+      frame.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const bIdx = Number(frame.dataset.imgIdx);
+        const blk = activeChapter?.paragraphs?.[bIdx];
+        if (blk) openImageLightbox(blk);
+      });
+    });
+
+    if (paged) {
+      el.readerContent.querySelectorAll('.chapter-img').forEach((imgEl) => {
+        if (!imgEl.complete) {
+          imgEl.addEventListener('load', () => {
+            recalcPagination({ preserveRatio: true, animate: false });
+          }, { once: true });
+        }
+      });
+    }
 
     if (mode === 'tap') {
       if (paged) {
@@ -1983,7 +2063,7 @@ ${glossaryLines}`;
         gesture.dragging = false;
         clearLongPress();
 
-        if (uiSettings.readingMode === 'tap' && !e.target.closest('.para-ko-btn, a, button')) {
+        if (uiSettings.readingMode === 'tap' && !e.target.closest('.para-ko-btn, .chapter-img-frame, a, button')) {
           const koBlock = e.target.closest('.para-block.has-ko');
           if (koBlock) {
             gesture.longPressTimer = setTimeout(() => {
@@ -2058,10 +2138,27 @@ ${glossaryLines}`;
     el.readerViewport.addEventListener('touchend', finishSwipe, { passive: true });
     el.readerViewport.addEventListener('touchcancel', finishSwipe, { passive: true });
 
+    el.btnCloseLightbox?.addEventListener('click', closeImageLightbox);
+    el.imageLightbox?.addEventListener('click', (e) => {
+      if (e.target === el.imageLightbox || e.target.classList.contains('lightbox-stage')) {
+        closeImageLightbox();
+      }
+    });
+    el.btnLightboxToggleKo?.addEventListener('click', () => {
+      if (!el.lightboxCaptionKo) return;
+      const hiddenNow = el.lightboxCaptionKo.classList.toggle('hidden');
+      el.btnLightboxToggleKo.textContent = hiddenNow ? '顯示圖片韓文原文' : '隱藏圖片韓文原文';
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) {
+        closeImageLightbox();
+      }
+    });
+
     el.readerViewport.addEventListener('click', (e) => {
       if (!activeChapter) return;
       if (Date.now() < gesture.suppressClickUntil) return;
-      if (e.target.closest('a, button, .para-ko-btn')) return;
+      if (e.target.closest('a, button, .para-ko-btn, .chapter-img-frame')) return;
 
       if (!isPagedMode()) {
         if (!isMobileViewport() || e.target.closest('.para-block.tappable')) return;

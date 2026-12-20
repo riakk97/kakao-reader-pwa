@@ -732,6 +732,23 @@
     </div>
   </div>
 
+  <!-- Image Lightbox Modal -->
+  <div id="image-lightbox" class="lightbox-backdrop hidden" role="dialog" aria-modal="true" aria-label="插圖放大檢視">
+    <button id="btn-close-lightbox" class="lightbox-close-btn" type="button" aria-label="關閉插圖檢視">
+      <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    </button>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" class="lightbox-img" src="" alt="章節插圖" />
+    </div>
+    <div id="lightbox-caption-wrap" class="lightbox-caption-wrap hidden">
+      <div id="lightbox-caption-zh" class="lightbox-caption-zh"></div>
+      <div id="lightbox-caption-actions" class="lightbox-caption-actions hidden">
+        <button id="btn-lightbox-toggle-ko" class="btn btn-sm btn-secondary" type="button">顯示圖片韓文原文</button>
+      </div>
+      <div id="lightbox-caption-ko" class="lightbox-caption-ko hidden"></div>
+    </div>
+  </div>
+
   <!-- Hidden File Inputs -->
   <input id="input-import-library" type="file" accept=".json,application/json" multiple hidden />
   <input id="input-import-progress" type="file" accept=".json,application/json" hidden />
