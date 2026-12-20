@@ -18,6 +18,9 @@
   --danger-bg: #FCE8E6;
   --danger: #B3261E;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.03);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Google Sans", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --font-serif: "Noto Serif TC", "Source Han Serif TC", "Source Han Serif TW", "Songti TC", "PMingLiU", "STSong", serif;
+  --reader-font-family: var(--font-sans);
   --reader-font-size: 18px;
   --reader-line-height: 1.95;
   --reader-pad-x: 48px;
@@ -57,7 +60,7 @@ html,
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Google Sans", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.6;
   height: 100%;
   width: 100%;
@@ -508,6 +511,7 @@ body {
 }
 
 .reader-paper {
+  font-family: var(--reader-font-family);
   max-width: 780px;
   width: 100%;
   margin: 22px auto 32px;
@@ -782,6 +786,7 @@ body[data-theme="dark"] .rt-red {
 }
 
 .para-ko {
+  font-family: var(--font-sans);
   margin-top: 8px;
   padding: 8px 12px;
   border-left: 3px solid var(--primary-text);
@@ -1562,6 +1567,10 @@ textarea {
 .seg-btn.active {
   background: var(--active-pill-bg);
   color: var(--active-pill-text);
+}
+
+.seg-btn-serif {
+  font-family: var(--font-serif);
 }
 
 /* Summary Grid */

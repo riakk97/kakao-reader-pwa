@@ -169,6 +169,26 @@
     };
   }
 
+  function collectAliases(sources, excludeTitle = '') {
+    const excludeNorm = normalizeTitle(excludeTitle);
+    const seen = new Set();
+    const out = [];
+    const pushOne = (val) => {
+      if (Array.isArray(val)) {
+        val.forEach(pushOne);
+        return;
+      }
+      if (typeof val !== 'string') return;
+      const clean = val.normalize('NFC').trim();
+      const norm = normalizeTitle(clean);
+      if (!clean || !norm || (excludeNorm && norm === excludeNorm) || seen.has(norm)) return;
+      seen.add(norm);
+      out.push(clean);
+    };
+    (Array.isArray(sources) ? sources : [sources]).forEach(pushOne);
+    return out;
+  }
+
   function normalizeNovelInput(rawNovel, fallbackFileName = '') {
     const n = rawNovel && typeof rawNovel === 'object' ? rawNovel : {};
     const chapters = Array.isArray(n.chapters)
@@ -181,9 +201,13 @@
         : Array.isArray(n.terms)
           ? n.terms
           : [];
+    const title = String(n.title || n.novelTitle || '').normalize('NFC').trim();
+    const aliases = collectAliases([n.aliases, n.shortTitle, n.koTitle], title);
     return {
       ...n,
-      title: String(n.title || n.novelTitle || '').normalize('NFC').trim(),
+      title,
+      style: typeof n.style === 'string' ? n.style : '',
+      ...(aliases.length ? { aliases } : {}),
       chapters,
       glossary
     };
@@ -195,14 +219,23 @@
     }
 
     const fileName = options.fileName || '';
-    const buildTargetNovel = (extraTitle, extra = {}) => ({
-      id: options.activeNovelId || undefined,
-      title: String(extraTitle || options.activeNovelTitle || '已匯入小說').normalize('NFC').trim(),
-      style: extra.style || '',
-      summary: extra.summary || '',
-      chapters: extra.chapters || [],
-      glossary: extra.glossary || []
-    });
+    const buildTargetNovel = (extraTitle, extra = {}) => {
+      const title = String(extraTitle || options.activeNovelTitle || '已匯入小說').normalize('NFC').trim();
+      const aliases = collectAliases(
+        [options.activeNovelAliases, extra.aliases, payload.aliases, payload.shortTitle, payload.koTitle],
+        title
+      );
+      return {
+        id: options.activeNovelId || undefined,
+        title,
+        style: typeof extra.style === 'string' ? extra.style : '',
+        summary: typeof extra.summary === 'string' ? extra.summary : '',
+        ...(aliases.length ? { aliases } : {}),
+        ...(options.preferTitle || extra.preferTitle ? { preferTitle: true } : {}),
+        chapters: extra.chapters || [],
+        glossary: extra.glossary || []
+      };
+    };
 
     if (payload.library && Array.isArray(payload.library.novels)) {
       return payload.library.novels.map((n) => normalizeNovelInput(n));
@@ -400,21 +433,20 @@
           rawNovel.preferTitle === true && rawNovel.title && String(rawNovel.title).trim()
             ? String(rawNovel.title).trim()
             : targetNovel.title || rawTitle;
-        const mergedAliases = Array.from(
-          new Set(
-            [
-              ...(Array.isArray(targetNovel.aliases) ? targetNovel.aliases : []),
-              ...(Array.isArray(rawNovel.aliases) ? rawNovel.aliases : [])
-            ]
-              .map((a) => String(a || '').normalize('NFC').trim())
-              .filter(Boolean)
-          )
+        const mergedAliases = collectAliases(
+          [
+            targetNovel.aliases,
+            rawNovel.aliases,
+            targetNovel.title,
+            rawNovel.title
+          ],
+          nextTitle
         );
         const mergedNovel = {
           ...targetNovel,
           title: nextTitle,
-          style: rawNovel.style ? String(rawNovel.style) : targetNovel.style || '',
-          summary: rawNovel.summary ? String(rawNovel.summary) : targetNovel.summary || '',
+          style: typeof rawNovel.style === 'string' && rawNovel.style ? rawNovel.style : targetNovel.style || '',
+          summary: typeof rawNovel.summary === 'string' && rawNovel.summary ? rawNovel.summary : targetNovel.summary || '',
           ...(mergedAliases.length ? { aliases: mergedAliases } : {}),
           updatedAt: now
         };
@@ -425,16 +457,12 @@
       } else {
         stats.addedNovels++;
         targetNovelId = incomingId || uid('novel');
-        const initialAliases = Array.isArray(rawNovel.aliases)
-          ? Array.from(
-              new Set(rawNovel.aliases.map((a) => String(a || '').normalize('NFC').trim()).filter(Boolean))
-            )
-          : [];
+        const initialAliases = collectAliases([rawNovel.aliases], rawTitle);
         const newNovel = {
           id: targetNovelId,
           title: rawTitle,
-          style: String(rawNovel.style || ''),
-          summary: String(rawNovel.summary || ''),
+          style: typeof rawNovel.style === 'string' ? rawNovel.style : '',
+          summary: typeof rawNovel.summary === 'string' ? rawNovel.summary : '',
           ...(initialAliases.length ? { aliases: initialAliases } : {}),
           createdAt: rawNovel.createdAt || now,
           updatedAt: now

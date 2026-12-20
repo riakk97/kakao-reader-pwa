@@ -6,6 +6,7 @@
 
   const DEFAULT_UI = {
     theme: 'light',
+    fontFamily: 'sans',
     fontSize: 18,
     lineHeight: 1.95,
     padX: 18,
@@ -64,6 +65,8 @@
     readerFooterNav: document.getElementById('reader-footer-nav'),
     btnLayoutPaged: document.getElementById('btn-layout-paged'),
     btnLayoutScroll: document.getElementById('btn-layout-scroll'),
+    btnFontSans: document.getElementById('btn-font-sans'),
+    btnFontSerif: document.getElementById('btn-font-serif'),
     readerProgress: document.getElementById('reader-progress'),
     btnPrevChapter: document.getElementById('btn-prev-chapter'),
     btnNextChapter: document.getElementById('btn-next-chapter'),
@@ -262,10 +265,15 @@
       sheetThemeBtn.innerHTML = `${iconSvg(uiSettings.theme === 'dark' ? 'sun' : 'moon', 'ui-ico-sm')}<span>切換深淺色</span>`;
     }
     const rootStyle = document.documentElement.style;
+    const fontKey = uiSettings.fontFamily === 'serif' ? 'serif' : 'sans';
+    rootStyle.setProperty('--reader-font-family', fontKey === 'serif' ? 'var(--font-serif)' : 'var(--font-sans)');
     rootStyle.setProperty('--reader-font-size', `${uiSettings.fontSize}px`);
     rootStyle.setProperty('--reader-line-height', String(uiSettings.lineHeight));
     const desktopPad = isMobileViewport() ? uiSettings.padX : Math.max(28, uiSettings.padX + 24);
     rootStyle.setProperty('--reader-pad-x', `${desktopPad}px`);
+
+    if (el.btnFontSans) el.btnFontSans.classList.toggle('active', fontKey === 'sans');
+    if (el.btnFontSerif) el.btnFontSerif.classList.toggle('active', fontKey === 'serif');
 
     el.fontSizeLabel.textContent = `${uiSettings.fontSize}px`;
     el.readingMode.value = uiSettings.readingMode;
@@ -2208,6 +2216,28 @@ ${glossaryLines}`;
     el.btnLayoutPaged?.addEventListener('click', () => setReadingLayout('paged'));
     el.btnLayoutScroll?.addEventListener('click', () => setReadingLayout('scroll'));
 
+    const setFontFamily = async (font) => {
+      const next = font === 'serif' ? 'serif' : 'sans';
+      if (uiSettings.fontFamily === next) return;
+      uiSettings.fontFamily = next;
+      await persistUiSettings();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready
+            .then(() => {
+              if (isPagedMode() && uiSettings.fontFamily === next) {
+                recalcPagination({ preserveRatio: true, animate: false });
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      showToast(next === 'serif' ? '已切換為思源宋體' : '已切換為系統黑體');
+    };
+    el.btnFontSans?.addEventListener('click', () => setFontFamily('sans'));
+    el.btnFontSerif?.addEventListener('click', () => setFontFamily('serif'));
+
     // Theme & reading controls
     const toggleTheme = async () => {
       uiSettings.theme = uiSettings.theme === 'dark' ? 'light' : 'dark';
@@ -2256,6 +2286,7 @@ ${glossaryLines}`;
     });
 
     document.getElementById('sheet-reset-typo').addEventListener('click', async () => {
+      uiSettings.fontFamily = DEFAULT_UI.fontFamily;
       uiSettings.fontSize = DEFAULT_UI.fontSize;
       uiSettings.lineHeight = DEFAULT_UI.lineHeight;
       uiSettings.padX = DEFAULT_UI.padX;
@@ -2719,6 +2750,14 @@ ${glossaryLines}`;
         }, 120);
       }
     });
+
+    if (document.fonts && typeof document.fonts.addEventListener === 'function') {
+      document.fonts.addEventListener('loadingdone', () => {
+        if (isPagedMode() && uiSettings.fontFamily === 'serif') {
+          recalcPagination({ preserveRatio: true, animate: false });
+        }
+      });
+    }
   }
 
   function registerServiceWorker() {

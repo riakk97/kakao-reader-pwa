@@ -12,6 +12,9 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-theme="light">
@@ -439,6 +442,20 @@
             <button id="btn-layout-scroll" class="seg-btn" type="button" data-layout="scroll">
               <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/></svg>
               <span>上下捲動</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>閱讀字體</span>
+          </div>
+          <div class="segmented-control" role="group" aria-label="閱讀字體">
+            <button id="btn-font-sans" class="seg-btn active" type="button" data-font="sans">
+              <span>系統黑體</span>
+            </button>
+            <button id="btn-font-serif" class="seg-btn seg-btn-serif" type="button" data-font="serif">
+              <span>思源宋體</span>
             </button>
           </div>
         </div>
