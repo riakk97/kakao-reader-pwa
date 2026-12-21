@@ -1958,6 +1958,25 @@ body[data-theme="dark"] .tracker-filter-count {
   flex: 1 1 180px;
 }
 
+.tracker-card-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.tracker-card-cover {
+  width: 46px;
+  height: 64px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  background: var(--bg-subtle);
+}
+
 .tracker-card-title {
   margin: 0;
   font-size: 16px;

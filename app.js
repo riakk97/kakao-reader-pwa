@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.2';
+  const APP_VERSION = 'v1.5.3';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -647,9 +647,10 @@
     return hash % 6;
   }
 
-  function buildCoverMarkup(item) {
+  function buildCoverMarkup(item, overrideCover = '') {
     const isWebtoon = item.mediaType === 'webtoon';
-    const safeCover = item.cover && isSafeImageSrc(item.cover) ? item.cover : '';
+    const candidate = overrideCover && isSafeImageSrc(overrideCover) ? overrideCover : item.cover;
+    const safeCover = candidate && isSafeImageSrc(candidate) ? candidate : '';
     if (safeCover) {
       return `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(item.novel.title)}" loading="lazy" decoding="async" />`;
     }
@@ -697,17 +698,27 @@
       if (byId) return byId;
     }
 
-    const itemNames = new Set(
-      [libraryItem.novel.title, ...(Array.isArray(libraryItem.novel.aliases) ? libraryItem.novel.aliases : [])]
-        .map((s) => ReaderDB.normalizeTitle(s))
-        .filter(Boolean)
+    const itemNames = Array.from(
+      new Set(
+        [libraryItem.novel.title, ...(Array.isArray(libraryItem.novel.aliases) ? libraryItem.novel.aliases : [])]
+          .map((s) => ReaderDB.normalizeTitle(s))
+          .filter(Boolean)
+      )
     );
-    if (!itemNames.size) return null;
+    if (!itemNames.length) return null;
+
+    const exact = pool.find((tn) => {
+      const tNames = [tn.title, tn.shortTitle, tn.koTitle].map((s) => ReaderDB.normalizeTitle(s)).filter(Boolean);
+      return tNames.some((name) => itemNames.includes(name));
+    });
+    if (exact) return exact;
 
     return (
       pool.find((tn) => {
         const tNames = [tn.title, tn.shortTitle, tn.koTitle].map((s) => ReaderDB.normalizeTitle(s)).filter(Boolean);
-        return tNames.some((name) => itemNames.has(name));
+        return tNames.some((tName) =>
+          itemNames.some((iName) => tName.length >= 2 && iName.length >= 2 && (tName.includes(iName) || iName.includes(tName)))
+        );
       }) || null
     );
   }
@@ -754,6 +765,10 @@
       });
     });
 
+    const trackerData = ReaderSync.loadTrackerStatus();
+    const trackerNovels = trackerData && Array.isArray(trackerData.novels) ? trackerData.novels : [];
+    const wfOverrides = ReaderSync.loadWaitfreeOverrides();
+
     // Continue Reading hero card
     const withChapters = allItems.filter((it) => it.chapterCount > 0);
     const continueItem =
@@ -766,6 +781,7 @@
     if (el.libraryContinueWrap) {
       if (continueItem) {
         const isWebtoon = continueItem.mediaType === 'webtoon';
+        const contTracker = findMatchingTrackerNovel(continueItem, trackerNovels);
         const lastTitle = continueItem.progress?.lastChapterTitle || continueItem.firstChapterTitle || '第 1 話';
         const chIdx = continueItem.currentChapterIndex >= 0 ? continueItem.currentChapterIndex + 1 : 0;
         const pct = Math.round((continueItem.currentChapterPercent || 0) * 100);
@@ -782,7 +798,7 @@
         el.libraryContinueWrap.classList.remove('hidden');
         el.libraryContinueWrap.innerHTML = `
           <div class="card library-continue-card" data-open-novel="${escapeHtml(continueItem.novel.id)}" role="button" tabindex="0">
-            <div class="library-continue-thumb">${buildCoverMarkup(continueItem)}</div>
+            <div class="library-continue-thumb">${buildCoverMarkup(continueItem, contTracker?.cover || '')}</div>
             <div class="library-continue-info">
               <div class="library-continue-eyebrow">
                 <span>繼續閱讀</span>
@@ -855,10 +871,6 @@
       return;
     }
 
-    const trackerData = ReaderSync.loadTrackerStatus();
-    const trackerNovels = trackerData && Array.isArray(trackerData.novels) ? trackerData.novels : [];
-    const wfOverrides = ReaderSync.loadWaitfreeOverrides();
-
     list.forEach((item) => {
       const isWebtoon = item.mediaType === 'webtoon';
       const isActive = Boolean(activeNovel && item.novel.id === activeNovel.id);
@@ -889,7 +901,7 @@
           <span class="library-type-badge ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
           <span class="library-count-badge">${escapeHtml(countLabel)}</span>
           ${wfBadgeHtml}
-          ${buildCoverMarkup(item)}
+          ${buildCoverMarkup(item, matchedTracker?.cover || '')}
         </div>
         <div class="library-card-body">
           <div class="library-card-title">${escapeHtml(item.novel.title)}</div>
@@ -1659,11 +1671,19 @@
         `;
       }
 
+      const coverThumbHtml =
+        n.cover && isSafeImageSrc(n.cover)
+          ? `<img class="tracker-card-cover" src="${escapeHtml(n.cover)}" alt="${escapeHtml(n.title || '')}" loading="lazy" decoding="async" />`
+          : '';
+
       card.innerHTML = `
         <div class="tracker-card-top">
-          <div class="tracker-card-head">
-            <h3 class="tracker-card-title">${n.mediaType === 'webtoon' ? '<span class="media-pill is-webtoon" style="margin-right:6px;vertical-align:middle;">條漫</span>' : ''}${escapeHtml(n.title || '')}</h3>
-            ${subParts.length ? `<div class="tracker-card-sub">${subParts.join(' · ')}</div>` : ''}
+          <div class="tracker-card-lead">
+            ${coverThumbHtml}
+            <div class="tracker-card-head">
+              <h3 class="tracker-card-title">${n.mediaType === 'webtoon' ? '<span class="media-pill is-webtoon" style="margin-right:6px;vertical-align:middle;">條漫</span>' : ''}${escapeHtml(n.title || '')}</h3>
+              ${subParts.length ? `<div class="tracker-card-sub">${subParts.join(' · ')}</div>` : ''}
+            </div>
           </div>
           <div class="tracker-badges">${badgesHtml}</div>
         </div>
