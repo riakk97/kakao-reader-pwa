@@ -479,15 +479,17 @@
     }
   }
 
-  function switchTab(tabName) {
-    setImmersive(false);
+  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false } = {}) {
+    if (tabName !== 'reader' || !preserveImmersive) {
+      setImmersive(false);
+    }
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
     document.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `tab-${tabName}`);
     });
-    if (tabName === 'reader' && isPagedMode()) {
+    if (tabName === 'reader' && isPagedMode() && !skipPaginationRecalc) {
       requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
     } else if (tabName === 'tracker') {
       renderTrackerTab();
@@ -614,7 +616,10 @@
       activeProgress = await ReaderDB.getProgress(activeNovel.id);
     }
     renderAll();
-    switchTab('reader');
+    switchTab('reader', {
+      preserveImmersive: options.preserveImmersive !== false,
+      skipPaginationRecalc: true
+    });
     if (isMobileViewport()) closeDrawer();
     if (activeChapter) restoreScrollForChapter(activeChapter.key, options);
   }
