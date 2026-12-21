@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kkp-reader-shell-v1.5.1';
+const CACHE_NAME = 'kkp-reader-shell-v1.5.2';
 const FONT_CACHE_NAME = 'kkp-reader-fonts-v1';
 const PRECACHE_URLS = [
   './',

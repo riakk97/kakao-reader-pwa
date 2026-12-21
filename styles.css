@@ -1685,29 +1685,25 @@ textarea {
     order: 2;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     padding: 3px;
-    gap: 2px;
+    gap: 4px;
   }
 
   .tab-btn {
-    padding: 5px 2px;
-    font-size: 11.5px;
-    gap: 3px;
+    padding: 6px 10px;
+    font-size: 13px;
+    gap: 6px;
     min-width: 0;
     justify-content: center;
     white-space: nowrap;
   }
 
-  @media (max-width: 400px) {
-    .tab-btn .ui-ico-sm {
-      width: 13px;
-      height: 13px;
-    }
-    .tab-btn {
-      font-size: 11px;
-      gap: 2px;
-    }
+  #btn-reader-back-library {
+    padding: 4px 10px;
+    min-height: 34px;
+    font-size: 12.5px;
+    gap: 3px;
   }
 
   .reader-toolbar {
@@ -2400,6 +2396,29 @@ body.immersive-active #tab-reader.paged-mode .chapter-img {
 
 .sidebar-back-lib-btn {
   justify-content: center;
+}
+
+.sidebar-book-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.section-action-danger:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: transparent;
+}
+
+/* Top-level (Library / Tracker) vs Nested Reader visibility (v1.5.2) */
+body:not(.on-reader-tab) .reader-only-ctrl,
+body:not(.on-reader-tab) .sidebar {
+  display: none !important;
+}
+
+body.on-reader-tab .tabs {
+  display: none !important;
 }
 
 .sidebar-current-book {

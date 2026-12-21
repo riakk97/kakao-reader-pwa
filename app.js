@@ -2,8 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.1';
-  const DEFAULT_STYLE = '台灣繁體中文小說文筆，語句自然流暢、符合台灣用語習慣，忠實保留韓文語氣、稱謂與敬語層次。';
+  const APP_VERSION = 'v1.5.2';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -21,11 +20,9 @@
   let chaptersMeta = [];
   let activeNovel = null;
   let activeChapter = null;
-  let activeGlossary = [];
   let activeProgress = null;
 
   let uiSettings = { ...DEFAULT_UI };
-  let aiSettings = { apiKey: '', model: 'gemini-2.5-flash' };
   let cloudSyncSettings = { gasUrl: '', token: '' };
   let cloudSyncRunning = false;
   let trackerSyncRunning = false;
@@ -36,8 +33,6 @@
   let librarySort = 'recent';
   let currentTab = 'library';
 
-  let pendingMedia = [];
-  let pendingNewTerms = [];
   let currentDrawerTab = 'chapters';
   let immersiveMode = false;
   let scrollSaveTimer = null;
@@ -64,7 +59,9 @@
     libraryGrid: document.getElementById('library-grid'),
     btnLibraryMerge: document.getElementById('btn-library-merge'),
     btnLibraryImport: document.getElementById('btn-library-import'),
-    btnLibraryNew: document.getElementById('btn-library-new'),
+    btnReaderBackLibrary: document.getElementById('btn-reader-back-library'),
+    btnTopbarSettings: document.getElementById('btn-topbar-settings'),
+    btnSidebarDeleteNovel: document.getElementById('btn-sidebar-delete-novel'),
     typoWebtoonNote: document.getElementById('typo-webtoon-note'),
     chapterList: document.getElementById('chapter-list'),
     bookmarkList: document.getElementById('bookmark-list'),
@@ -102,27 +99,6 @@
     sheetPadVal: document.getElementById('sheet-pad-val'),
     sheetPadRange: document.getElementById('sheet-pad-range'),
     sheetReadingMode: document.getElementById('sheet-reading-mode'),
-    importNovelSelect: document.getElementById('import-novel-select'),
-    importChapterTitle: document.getElementById('import-chapter-title'),
-    importKoText: document.getElementById('import-ko-text'),
-    importZhText: document.getElementById('import-zh-text'),
-    importStats: document.getElementById('import-stats'),
-    imageDropzone: document.getElementById('image-dropzone'),
-    inputImageFiles: document.getElementById('input-image-files'),
-    imagePreviewGrid: document.getElementById('image-preview-grid'),
-    btnClearImages: document.getElementById('btn-clear-images'),
-    apiStatusPill: document.getElementById('api-status-pill'),
-    translateProgress: document.getElementById('translate-progress'),
-    newTermsBox: document.getElementById('new-terms-box'),
-    newTermsList: document.getElementById('new-terms-list'),
-    metaTitle: document.getElementById('meta-title'),
-    metaGenre: document.getElementById('meta-genre'),
-    metaSummary: document.getElementById('meta-summary'),
-    glossarySearch: document.getElementById('glossary-search'),
-    glossaryTbody: document.getElementById('glossary-tbody'),
-    termKo: document.getElementById('term-ko'),
-    termZh: document.getElementById('term-zh'),
-    termNote: document.getElementById('term-note'),
     settingsModal: document.getElementById('settings-modal'),
     storageStatusPill: document.getElementById('storage-status-pill'),
     storageUsageText: document.getElementById('storage-usage-text'),
@@ -134,19 +110,12 @@
     settingGasUrl: document.getElementById('setting-gas-url'),
     settingGasToken: document.getElementById('setting-gas-token'),
     btnForceCloudSync: document.getElementById('btn-force-cloud-sync'),
-    settingApiKey: document.getElementById('setting-api-key'),
-    settingModel: document.getElementById('setting-model'),
     clearConfirmModal: document.getElementById('clear-confirm-modal'),
     clearConfirmInput: document.getElementById('clear-confirm-input'),
     btnConfirmClear: document.getElementById('btn-confirm-clear'),
     importSummaryModal: document.getElementById('import-summary-modal'),
     importSummaryBody: document.getElementById('import-summary-body'),
-    quickTermModal: document.getElementById('quick-term-modal'),
-    qtKo: document.getElementById('qt-ko'),
-    qtZh: document.getElementById('qt-zh'),
-    qtNote: document.getElementById('qt-note'),
     btnSidebarMergeNovel: document.getElementById('btn-sidebar-merge-novel'),
-    btnMergeNovel: document.getElementById('btn-merge-novel'),
     mergeNovelModal: document.getElementById('merge-novel-modal'),
     mergeSourceTitle: document.getElementById('merge-source-title'),
     mergeTargetSelect: document.getElementById('merge-target-select'),
@@ -305,14 +274,6 @@
     el.sheetReadingMode.value = uiSettings.readingMode;
     el.btnSortChapters.innerHTML = `${iconSvg('sort', 'ui-ico-sm')}<span>${uiSettings.sortDesc ? '倒序' : '正序'}</span>`;
     applyPagedModeClass();
-
-    if (aiSettings.apiKey && aiSettings.apiKey.trim()) {
-      el.apiStatusPill.textContent = `已設定 API Key（${aiSettings.model}）`;
-      el.apiStatusPill.classList.add('ready');
-    } else {
-      el.apiStatusPill.textContent = '未設定 API Key（可使用方式 B）';
-      el.apiStatusPill.classList.remove('ready');
-    }
 
     if (el.cloudSyncStatusPill) {
       const ready = Boolean(cloudSyncSettings.gasUrl && cloudSyncSettings.token);
@@ -511,22 +472,30 @@
   }
 
   function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false } = {}) {
-    currentTab = tabName;
-    document.body.classList.toggle('on-reader-tab', tabName === 'reader');
-    if (tabName !== 'reader' || !preserveImmersive) {
+    const allowed = new Set(['library', 'tracker', 'reader']);
+    const nextTab = allowed.has(tabName) ? tabName : 'library';
+    currentTab = nextTab;
+    document.body.classList.toggle('on-reader-tab', nextTab === 'reader');
+    if (nextTab !== 'reader') {
+      if (isMobileViewport()) closeDrawer();
+      el.sidebar.classList.remove('open');
+      el.drawerBackdrop.classList.add('hidden');
+    }
+    if (nextTab !== 'reader' || !preserveImmersive) {
       setImmersive(false);
     }
     document.querySelectorAll('.tab-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
+      btn.classList.toggle('active', btn.dataset.tab === nextTab);
     });
     document.querySelectorAll('.tab-panel').forEach((panel) => {
-      panel.classList.toggle('active', panel.id === `tab-${tabName}`);
+      panel.classList.toggle('active', panel.id === `tab-${nextTab}`);
     });
-    if (tabName === 'library') {
+    renderTopMeta();
+    if (nextTab === 'library') {
       refreshLibraryOverview().catch(() => renderLibraryTab());
-    } else if (tabName === 'reader' && isPagedMode() && !skipPaginationRecalc) {
+    } else if (nextTab === 'reader' && isPagedMode() && !skipPaginationRecalc) {
       requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
-    } else if (tabName === 'tracker') {
+    } else if (nextTab === 'tracker') {
       renderTrackerTab();
     }
   }
@@ -600,7 +569,6 @@
     if (!activeNovel) {
       chaptersMeta = [];
       activeChapter = null;
-      activeGlossary = [];
       activeProgress = null;
       uiSettings.activeNovelId = null;
       await persistUiSettings();
@@ -611,14 +579,12 @@
     uiSettings.activeNovelId = activeNovel.id;
     await ReaderDB.setSetting('ui', uiSettings);
 
-    const [meta, glossary, progress] = await Promise.all([
+    const [meta, progress] = await Promise.all([
       ReaderDB.listChaptersMeta(activeNovel.id),
-      ReaderDB.listGlossary(activeNovel.id),
       ReaderDB.getProgress(activeNovel.id)
     ]);
 
     chaptersMeta = meta;
-    activeGlossary = glossary;
     activeProgress = progress;
 
     let targetKey = preferredChapterKey || progress?.lastChapterKey || null;
@@ -670,10 +636,6 @@
     renderTopMeta();
     renderReader();
     renderLibraryTab();
-    renderImportSelect();
-    renderGlossaryTab();
-    renderMediaPreviews();
-    updateImportStats();
   }
 
   function coverPaletteIndex(str) {
@@ -956,6 +918,7 @@
   function renderSidebar() {
     const canMerge = novels.length >= 2 && Boolean(activeNovel);
     el.btnSidebarMergeNovel?.classList.toggle('hidden', !canMerge);
+    el.btnSidebarDeleteNovel?.classList.toggle('hidden', !activeNovel);
     if (el.sidebarCurrentBookTitle) {
       el.sidebarCurrentBookTitle.textContent = activeNovel ? activeNovel.title : '尚未選擇作品';
     }
@@ -1071,14 +1034,23 @@
   }
 
   function renderTopMeta() {
+    if (currentTab !== 'reader') {
+      el.activeNovelTitle.textContent = '私人閱讀器';
+      if (currentTab === 'tracker') {
+        el.activeChapterSubtitle.textContent = '追更進度與等待免費倒數';
+      } else {
+        el.activeChapterSubtitle.textContent = novels.length ? `書庫共 ${novels.length} 部作品` : '書庫目前是空的';
+      }
+      return;
+    }
     el.activeNovelTitle.textContent = activeNovel ? activeNovel.title : '空白書庫';
     const idx = activeChapter ? chaptersMeta.findIndex((c) => c.key === activeChapter.key) : -1;
     const progressPart = idx >= 0 ? ` · ${idx + 1} / ${chaptersMeta.length}` : '';
     el.activeChapterSubtitle.textContent = activeChapter
       ? `${activeChapter.title}${progressPart}`
       : activeNovel
-        ? `詞彙表 ${activeGlossary.length} 筆・請匯入或選擇章節`
-        : '純空殼閱讀器・請先匯入本機 JSON 檔';
+        ? '請選擇或匯入章節'
+        : '請先從書庫選擇作品或匯入 JSON';
   }
 
   function renderReader() {
@@ -1090,8 +1062,8 @@
           <h2>${activeNovel ? `「${escapeHtml(activeNovel.title)}」尚無章節` : '歡迎使用離線私人小說閱讀器'}</h2>
           <p>這是一個<strong>純空殼 PWA</strong>，不包含任何預載小說資料。所有章節、詞彙表與閱讀進度都安全儲存在你手機本機的 IndexedDB 中。</p>
           <div class="empty-actions">
-            <button id="btn-empty-import-dyn" class="btn btn-primary btn-lg">${iconSvg('import')}<span>匯入小說 JSON 檔（支援增量合併）</span></button>
-            <button id="btn-empty-go-import-dyn" class="btn btn-secondary">${iconSvg('translate', 'ui-ico-sm')}<span>手動匯入／翻譯單話</span></button>
+            <button id="btn-empty-import-dyn" class="btn btn-primary btn-lg">${iconSvg('import')}<span>匯入 JSON 檔（支援增量合併）</span></button>
+            <button id="btn-empty-go-lib-dyn" class="btn btn-secondary">${iconSvg('library', 'ui-ico-sm')}<span>返回書庫</span></button>
           </div>
           <div class="empty-guide">
             <p class="hint"><strong>離線使用說明：</strong>支援匯入電腦版完整備份 JSON 或增量更新包；在 iPhone Safari 點「分享 → 加入主畫面」後，斷網也能直接開啟並接續上次閱讀進度。</p>
@@ -1101,8 +1073,8 @@
       el.readerContent.querySelector('#btn-empty-import-dyn')?.addEventListener('click', () => {
         el.inputImportLibrary.click();
       });
-      el.readerContent.querySelector('#btn-empty-go-import-dyn')?.addEventListener('click', () => {
-        switchTab('import');
+      el.readerContent.querySelector('#btn-empty-go-lib-dyn')?.addEventListener('click', () => {
+        switchTab('library');
       });
       el.readerFooterNav.classList.add('hidden');
       el.mobPrevChapter.disabled = true;
@@ -1287,482 +1259,6 @@
     el.readerProgress.textContent = idx >= 0 ? `第 ${idx + 1} / ${chaptersMeta.length} 話` : '';
   }
 
-  function renderImportSelect() {
-    el.importNovelSelect.innerHTML = '';
-    if (!novels.length) {
-      el.importNovelSelect.innerHTML = '<option value="">（請先點右側新建）</option>';
-      return;
-    }
-    novels.forEach((n) => {
-      const opt = document.createElement('option');
-      opt.value = n.id;
-      opt.textContent = n.title;
-      if (activeNovel && n.id === activeNovel.id) opt.selected = true;
-      el.importNovelSelect.appendChild(opt);
-    });
-  }
-
-  function renderMediaPreviews() {
-    if (!pendingMedia.length) {
-      el.imagePreviewGrid.classList.add('hidden');
-      el.btnClearImages.classList.add('hidden');
-      el.imagePreviewGrid.innerHTML = '';
-      return;
-    }
-
-    el.imagePreviewGrid.classList.remove('hidden');
-    el.btnClearImages.classList.remove('hidden');
-    el.imagePreviewGrid.innerHTML = '';
-
-    pendingMedia.forEach((item, idx) => {
-      const card = document.createElement('div');
-      if (item.mimeType === 'application/pdf') {
-        card.className = 'image-thumb pdf-thumb';
-        card.innerHTML = `
-          <span class="pdf-thumb-icon">${iconSvg('file', 'ui-ico-lg')}</span>
-          <span class="pdf-thumb-name">${escapeHtml(item.name || 'PDF 檔案')}</span>
-          <button class="image-thumb-del" title="移除此檔" aria-label="移除此檔">${iconSvg('close', 'ui-ico-sm')}</button>
-        `;
-      } else {
-        card.className = 'image-thumb';
-        card.innerHTML = `
-          <img src="${item.dataUrl}" alt="截圖 ${idx + 1}" />
-          <span class="image-thumb-order">第 ${idx + 1} 張</span>
-          <button class="image-thumb-del" title="移除這張" aria-label="移除這張">${iconSvg('close', 'ui-ico-sm')}</button>
-        `;
-      }
-      card.querySelector('.image-thumb-del').addEventListener('click', () => {
-        pendingMedia.splice(idx, 1);
-        renderMediaPreviews();
-        updateImportStats();
-      });
-      el.imagePreviewGrid.appendChild(card);
-    });
-  }
-
-  function renderGlossaryTab() {
-    const canMerge = novels.length >= 2 && Boolean(activeNovel);
-    el.btnMergeNovel?.classList.toggle('hidden', !canMerge);
-    if (!activeNovel) {
-      el.metaTitle.value = '';
-      el.metaGenre.value = '';
-      el.metaSummary.value = '';
-      el.glossaryTbody.innerHTML = '<tr><td colspan="4" class="muted">請先匯入或新增一部小說</td></tr>';
-      return;
-    }
-
-    el.metaTitle.value = activeNovel.title;
-    el.metaGenre.value = activeNovel.style || DEFAULT_STYLE;
-    el.metaSummary.value = activeNovel.summary || '';
-
-    const q = (el.glossarySearch.value || '').trim().toLowerCase();
-    const filtered = activeGlossary.filter(
-      (g) =>
-        !q ||
-        g.ko.toLowerCase().includes(q) ||
-        g.zh.toLowerCase().includes(q) ||
-        (g.note || '').toLowerCase().includes(q)
-    );
-
-    if (!filtered.length) {
-      el.glossaryTbody.innerHTML = '<tr><td colspan="4" class="muted">目前沒有符合的詞彙。</td></tr>';
-      return;
-    }
-
-    el.glossaryTbody.innerHTML = '';
-    filtered.forEach((item) => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td><strong>${escapeHtml(item.ko)}</strong></td>
-        <td>${escapeHtml(item.zh)}</td>
-        <td class="muted">${escapeHtml(item.note || '')}</td>
-        <td><button class="btn btn-sm btn-danger-ghost">刪除</button></td>
-      `;
-      tr.querySelector('button').addEventListener('click', async () => {
-        await ReaderDB.deleteTerm(item.key);
-        activeGlossary = await ReaderDB.listGlossary(activeNovel.id);
-        renderGlossaryTab();
-        renderTopMeta();
-        showToast('已刪除詞彙');
-      });
-      el.glossaryTbody.appendChild(tr);
-    });
-  }
-
-  function updateImportStats() {
-    const pdfCount = pendingMedia.filter((m) => m.mimeType === 'application/pdf').length;
-    const imgCount = pendingMedia.length - pdfCount;
-    const paras = splitParagraphs(el.importKoText.value);
-    const parts = [];
-    if (pdfCount) parts.push(`${pdfCount} 份 PDF`);
-    if (imgCount) parts.push(`${imgCount} 張截圖`);
-    if (paras.length || !parts.length) parts.push(`${paras.length} 段文字`);
-    el.importStats.textContent = parts.join('・');
-  }
-
-  async function createNovel(title) {
-    const clean = (title || '').trim();
-    if (!clean) return null;
-    const novel = {
-      id: ReaderDB.uid('novel'),
-      title: clean,
-      style: DEFAULT_STYLE,
-      summary: '',
-      createdAt: Date.now()
-    };
-    await ReaderDB.saveNovel(novel);
-    await loadNovelContext(novel.id);
-    return novel;
-  }
-
-  function formatGlossary(glossaryList) {
-    return glossaryList && glossaryList.length
-      ? glossaryList.map((g) => `- ${g.ko} → ${g.zh}${g.note ? `（${g.note}）` : ''}`).join('\n')
-      : '（目前無既有詞彙）';
-  }
-
-  function buildLayoutRules() {
-    return `【嚴格保留原版排版規則】
-1. 一般敘述／對話：type="paragraph"，align="left"。
-2. 靠右對齊的詩句／低語／特殊聲音：type="paragraph"，align="right"（多行用 \\n 連接）。
-3. 置中標題或置中句：type="paragraph"，align="center"。
-4. 黑框系統通知／警示盒／規則框：type="box"，框內多行以 \\n 分隔。
-5. 明顯留白／停頓空行：插入一筆 type="blank"（ko 與 zh 皆為空字串）。
-6. 場景分隔線（如 * * *）：type="divider"。
-7. 斜體或粗體強調：設 italic=true 或 bold=true。
-8. 行內特殊標記：<alert>螢光警示</alert>、<red>紅字</red>、<s>刪除線</s>、<i>斜體</i>、<b>粗體</b>。`;
-  }
-
-  function buildTextPrompt(novel, glossaryList, paragraphs, forManualCopy = false) {
-    const glossaryLines = formatGlossary(glossaryList);
-    const styleRule = novel?.style || DEFAULT_STYLE;
-    const prevSummary = novel?.summary ? `\n【前情提要】\n${novel.summary}\n` : '';
-    const numberedText = paragraphs.map((p, i) => `[${i + 1}] ${p}`).join('\n');
-
-    if (forManualCopy) {
-      return `你是一位專業的韓文小說台灣繁體中文文學譯者。請將以下韓文小說章節翻譯成自然流暢的台灣繁體中文。
-
-【文風與格式要求】
-1. ${styleRule}
-2. 嚴格遵守下方詞彙表的固定譯名與稱謂。
-3. 維持與原文相同的段落編號（[1]、[2]...），一段對一段翻譯。
-4. 翻譯完成後，在最下方列出「新出現的人名／專有名詞建議」。
-${prevSummary}
-【既有詞彙表】
-${glossaryLines}
-
-【本章韓文原文】
-${numberedText}`;
-    }
-
-    return `你是一位專業的韓文小說台灣繁體中文文學譯者。請將下方編號的韓文小說段落完整翻譯為自然流暢的台灣繁體中文。
-
-【文風與翻譯原則】
-- ${styleRule}
-- 嚴格遵守既有詞彙表中的固定譯名與稱謂設定。
-- translated_paragraphs 陣列長度必須與輸入段落數完全一致（共 ${paragraphs.length} 段）。
-- chapter_summary 用 2～3 句繁體中文總結本章核心劇情。
-- new_terms 列出本章新出現的重要人名、地名、稱謂或專有名詞（最多 12 筆）。
-${prevSummary}
-【既有詞彙表】
-${glossaryLines}
-
-【本章韓文原文（共 ${paragraphs.length} 段）】
-${numberedText}`;
-  }
-
-  function buildMediaPrompt(novel, glossaryList, mediaList, forManualCopy = false) {
-    const glossaryLines = formatGlossary(glossaryList);
-    const styleRule = novel?.style || DEFAULT_STYLE;
-    const prevSummary = novel?.summary ? `\n【前情提要】\n${novel.summary}\n` : '';
-    const hasPdf = mediaList.some((m) => m.mimeType === 'application/pdf');
-    const mediaDesc = hasPdf ? '列印的整話韓文小說 PDF' : `${mediaList.length || 1} 張韓文小說截圖`;
-    const ignoreRule = '忽略頁尾亂碼浮水印、網頁按鈕與頁碼；若有多張截圖重疊請自動去重。';
-
-    if (forManualCopy) {
-      return `你是一位專業的韓文小說台灣繁體中文文學譯者。我會附上${mediaDesc}，請完整閱讀正文、翻譯成台灣繁體中文，並以單一 JSON 程式碼區塊輸出。
-
-【重要規則】
-1. ${styleRule}
-2. ${ignoreRule}
-3. 嚴格遵守下方詞彙表的固定譯名與稱謂。
-${buildLayoutRules()}
-
-請輸出單一 JSON 程式碼區塊：
-{
-  "blocks": [
-    { "type": "paragraph", "align": "left", "italic": false, "bold": false, "ko": "韓文", "zh": "繁體中文" }
-  ],
-  "chapter_summary": "2~3句本章摘要",
-  "new_terms": [ { "ko": "韓文", "zh": "中文", "note": "備註" } ]
-}
-${prevSummary}
-【既有詞彙表】
-${glossaryLines}`;
-    }
-
-    return `你是一位專業的韓文小說台灣繁體中文文學譯者。以下附上${mediaDesc}。請辨識韓文正文，翻譯為自然流暢的台灣繁體中文，並保留原版視覺排版。
-
-【重要規則】
-- ${styleRule}
-- ${ignoreRule}
-- 嚴格遵守既有詞彙表中的固定譯名與稱謂。
-${buildLayoutRules()}
-- chapter_summary 用 2～3 句繁體中文總結本章劇情。
-- new_terms 列出本章新出現的重要詞彙（最多 12 筆）。
-${prevSummary}
-【既有詞彙表】
-${glossaryLines}`;
-  }
-
-  function parseManualTranslation(zhRaw, koParas) {
-    const trimmed = (zhRaw || '').trim();
-    if (!trimmed) return { blocks: null, summary: '', newTerms: [] };
-
-    try {
-      const cleaned = trimmed.replace(/^```json\s*/i, '').replace(/```$/, '').trim();
-      const obj = JSON.parse(cleaned);
-      if (Array.isArray(obj.blocks)) {
-        return {
-          blocks: obj.blocks.map(ReaderDB.normalizeParagraphBlock),
-          summary: obj.chapter_summary || '',
-          newTerms: Array.isArray(obj.new_terms) ? obj.new_terms : []
-        };
-      }
-      if (Array.isArray(obj.translated_paragraphs)) {
-        return {
-          blocks: obj.translated_paragraphs.map((zh, i) => ({
-            type: 'paragraph',
-            align: 'left',
-            italic: false,
-            bold: false,
-            ko: koParas[i] || '',
-            zh
-          })),
-          summary: obj.chapter_summary || '',
-          newTerms: Array.isArray(obj.new_terms) ? obj.new_terms : []
-        };
-      }
-    } catch {
-      // Plain text fallback
-    }
-
-    const lines = splitParagraphs(trimmed).map((line) => line.replace(/^\[\d+\]\s*/, '').trim());
-    const maxLen = Math.max(koParas.length, lines.length);
-    const blocks = [];
-    for (let i = 0; i < maxLen; i++) {
-      blocks.push({ type: 'paragraph', align: 'left', italic: false, bold: false, ko: koParas[i] || '', zh: lines[i] || '' });
-    }
-    return { blocks, summary: '', newTerms: [] };
-  }
-
-  function fileToDataUrl(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('檔案讀取失敗'));
-      reader.readAsDataURL(file);
-    });
-  }
-
-  function parseDataUrl(dataUrl) {
-    const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl || '');
-    if (!match) return null;
-    return { mimeType: match[1], data: match[2] };
-  }
-
-  async function addMediaFiles(fileList) {
-    const files = Array.from(fileList || []).filter(
-      (f) => f.type === 'application/pdf' || f.type.startsWith('image/') || f.name.toLowerCase().endsWith('.pdf')
-    );
-    if (!files.length) return;
-
-    for (const file of files) {
-      const dataUrl = await fileToDataUrl(file);
-      const mimeType = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png');
-      pendingMedia.push({ name: file.name, mimeType, dataUrl });
-      if (mimeType === 'application/pdf' && !el.importChapterTitle.value.trim()) {
-        el.importChapterTitle.value = file.name.replace(/\.pdf$/i, '');
-      }
-    }
-    renderMediaPreviews();
-    updateImportStats();
-    showToast(`已加入 ${files.length} 個檔案`);
-  }
-
-  async function runGeminiTranslation() {
-    const apiKey = (aiSettings.apiKey || '').trim();
-    if (!apiKey) {
-      showToast('請先在「設定」填入 Gemini API Key，或使用方式 B 免費模式。');
-      await openSettingsModal();
-      return;
-    }
-
-    const useMedia = pendingMedia.length > 0;
-    const koParas = splitParagraphs(el.importKoText.value);
-    if (!useMedia && !koParas.length) {
-      showToast('請先放入 PDF、截圖，或貼上韓文原文');
-      return;
-    }
-
-    let novel = novels.find((n) => n.id === el.importNovelSelect.value);
-    if (!novel) {
-      const name = prompt('請先輸入這部小說的名稱：', '我的韓文小說');
-      if (!name || !name.trim()) return;
-      novel = await createNovel(name.trim());
-    }
-
-    const targetGlossary = novel.id === activeNovel?.id ? activeGlossary : await ReaderDB.listGlossary(novel.id);
-    const existingMeta = novel.id === activeNovel?.id ? chaptersMeta : await ReaderDB.listChaptersMeta(novel.id);
-    const chapterTitle = el.importChapterTitle.value.trim() || `第 ${existingMeta.length + 1} 話`;
-
-    const btn = document.getElementById('btn-auto-translate');
-    btn.disabled = true;
-    el.translateProgress.classList.remove('hidden');
-    el.newTermsBox.classList.add('hidden');
-
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiSettings.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const parts = [];
-      let schemaProperties = {};
-      let requiredFields = ['translated_paragraphs'];
-
-      if (useMedia) {
-        el.translateProgress.textContent = `正在透過 ${aiSettings.model} 讀取原版排版並精翻...`;
-        parts.push({ text: buildMediaPrompt(novel, targetGlossary, pendingMedia, false) });
-        for (const item of pendingMedia) {
-          const parsedMedia = parseDataUrl(item.dataUrl);
-          if (parsedMedia) {
-            parts.push({ inlineData: { mimeType: parsedMedia.mimeType, data: parsedMedia.data } });
-          }
-        }
-        schemaProperties = {
-          blocks: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: {
-                type: { type: 'STRING' },
-                align: { type: 'STRING' },
-                italic: { type: 'BOOLEAN' },
-                bold: { type: 'BOOLEAN' },
-                ko: { type: 'STRING' },
-                zh: { type: 'STRING' }
-              },
-              required: ['type', 'ko', 'zh']
-            }
-          },
-          chapter_summary: { type: 'STRING' },
-          new_terms: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: { ko: { type: 'STRING' }, zh: { type: 'STRING' }, note: { type: 'STRING' } },
-              required: ['ko', 'zh']
-            }
-          }
-        };
-        requiredFields = ['blocks'];
-      } else {
-        el.translateProgress.textContent = `正在透過 ${aiSettings.model} 精翻 ${koParas.length} 個段落...`;
-        parts.push({ text: buildTextPrompt(novel, targetGlossary, koParas, false) });
-        schemaProperties = {
-          translated_paragraphs: { type: 'ARRAY', items: { type: 'STRING' } },
-          chapter_summary: { type: 'STRING' },
-          new_terms: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: { ko: { type: 'STRING' }, zh: { type: 'STRING' }, note: { type: 'STRING' } },
-              required: ['ko', 'zh']
-            }
-          }
-        };
-      }
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-            responseSchema: { type: 'OBJECT', properties: schemaProperties, required: requiredFields }
-          }
-        })
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData?.error?.message || `HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
-      const rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawJsonText) throw new Error('模型未回傳翻譯內容');
-
-      const parsed = JSON.parse(rawJsonText);
-      let aligned = [];
-      if (useMedia && Array.isArray(parsed.blocks)) {
-        aligned = parsed.blocks.map(ReaderDB.normalizeParagraphBlock);
-      } else {
-        const zhParas = parsed.translated_paragraphs || [];
-        const maxLen = Math.max(koParas.length, zhParas.length);
-        for (let i = 0; i < maxLen; i++) {
-          aligned.push({ type: 'paragraph', align: 'left', italic: false, bold: false, ko: koParas[i] || '', zh: zhParas[i] || '' });
-        }
-      }
-
-      const savedCh = await ReaderDB.saveChapter(novel.id, {
-        title: chapterTitle,
-        summary: parsed.chapter_summary || '',
-        paragraphs: aligned
-      });
-      if (parsed.chapter_summary) {
-        await ReaderDB.saveNovel({ ...novel, summary: parsed.chapter_summary });
-      }
-
-      pendingMedia = [];
-      el.importKoText.value = '';
-      await loadNovelContext(novel.id, savedCh.key);
-
-      const existingKo = new Set(targetGlossary.map((g) => g.ko.trim().toLowerCase()));
-      pendingNewTerms = (parsed.new_terms || []).filter(
-        (t) => t.ko && t.zh && !existingKo.has(t.ko.trim().toLowerCase())
-      );
-
-      if (pendingNewTerms.length > 0) {
-        el.translateProgress.innerHTML = `<span class="inline-status-msg">${iconSvg('check', 'ui-ico-sm')}<span>精翻完成！下方有 ${pendingNewTerms.length} 個新詞彙建議。</span></span>`;
-        renderNewTermsBox();
-      } else {
-        el.translateProgress.classList.add('hidden');
-        showToast('精翻完成！已切換至閱讀器');
-        switchTab('reader');
-      }
-    } catch (err) {
-      el.translateProgress.innerHTML = `<span class="inline-status-msg">${iconSvg('alert', 'ui-ico-sm')}<span>翻譯失敗：${escapeHtml(err.message)}</span></span>`;
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  function renderNewTermsBox() {
-    el.newTermsBox.classList.remove('hidden');
-    el.newTermsList.innerHTML = '';
-    pendingNewTerms.forEach((t, idx) => {
-      const label = document.createElement('label');
-      label.className = 'term-chip';
-      label.innerHTML = `
-        <input type="checkbox" checked data-term-idx="${idx}" />
-        <strong>${escapeHtml(t.ko)}</strong>
-        <span>→ ${escapeHtml(t.zh)}</span>
-        ${t.note ? `<span class="muted">(${escapeHtml(t.note)})</span>` : ''}
-      `;
-      el.newTermsList.appendChild(label);
-    });
-  }
-
   async function refreshStorageStatus() {
     const st = await ReaderDB.getStorageStatus();
     if (st.persisted === true) {
@@ -1800,8 +1296,6 @@ ${glossaryLines}`;
   }
 
   async function openSettingsModal() {
-    el.settingApiKey.value = aiSettings.apiKey || '';
-    el.settingModel.value = aiSettings.model || 'gemini-2.5-flash';
     el.settingGasUrl.value = cloudSyncSettings.gasUrl || '';
     if (el.settingGasToken) el.settingGasToken.value = cloudSyncSettings.token || '';
     const [, manifestList] = await Promise.all([refreshStorageStatus(), ReaderDB.listSyncManifest()]);
@@ -2461,9 +1955,25 @@ ${glossaryLines}`;
     el.drawerBackdrop.addEventListener('click', closeDrawer);
     document.getElementById('mob-open-drawer').addEventListener('click', openDrawer);
 
-    el.btnSidebarGoLibrary?.addEventListener('click', () => {
+    el.btnReaderBackLibrary?.addEventListener('click', async () => {
+      await saveCurrentScrollNow();
+      switchTab('library');
+    });
+    el.btnTopbarSettings?.addEventListener('click', openSettingsModal);
+    el.btnSidebarGoLibrary?.addEventListener('click', async () => {
+      await saveCurrentScrollNow();
       if (isMobileViewport()) closeDrawer();
       switchTab('library');
+    });
+    el.btnSidebarDeleteNovel?.addEventListener('click', async () => {
+      if (!activeNovel) return;
+      if (!confirm(`確定要刪除整部作品「${activeNovel.title}」與其所有章節嗎？`)) return;
+      await ReaderDB.deleteNovel(activeNovel.id);
+      if (isMobileViewport()) closeDrawer();
+      await loadNovelContext(null);
+      await refreshLibraryOverview();
+      switchTab('library');
+      showToast('已刪除作品');
     });
     el.librarySearch?.addEventListener('input', renderLibraryTab);
     el.librarySort?.addEventListener('change', () => {
@@ -2472,9 +1982,6 @@ ${glossaryLines}`;
     });
     el.btnLibraryMerge?.addEventListener('click', openMergeNovelModal);
     el.btnLibraryImport?.addEventListener('click', () => el.inputImportLibrary.click());
-    el.btnLibraryNew?.addEventListener('click', () => {
-      document.getElementById('btn-new-novel')?.click();
-    });
 
     el.chapterSearch.addEventListener('input', renderSidebar);
     el.btnSortChapters.addEventListener('click', async () => {
@@ -2883,7 +2390,8 @@ ${glossaryLines}`;
     });
     document.getElementById('btn-done-import-summary').addEventListener('click', () => {
       el.importSummaryModal.classList.add('hidden');
-      switchTab('reader');
+      if (activeNovel && activeChapter) switchTab('reader');
+      else switchTab('library');
       if (isMobileViewport()) closeDrawer();
     });
 
@@ -2924,145 +2432,7 @@ ${glossaryLines}`;
       showToast('已匯出完整書庫 JSON');
     });
 
-    // New Novel
-    const promptNewNovel = async () => {
-      const title = prompt('輸入新小說的書名：');
-      if (title && title.trim()) {
-        await createNovel(title.trim());
-        showToast(`已建立小說「${title.trim()}」`);
-      }
-    };
-    document.getElementById('btn-new-novel').addEventListener('click', promptNewNovel);
-    document.getElementById('btn-quick-new-novel').addEventListener('click', promptNewNovel);
-
-    // Media dropzone / paste
-    el.imageDropzone.addEventListener('click', () => el.inputImageFiles.click());
-    el.inputImageFiles.addEventListener('change', (e) => {
-      addMediaFiles(e.target.files);
-      e.target.value = '';
-    });
-    el.imageDropzone.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      el.imageDropzone.classList.add('dragover');
-    });
-    el.imageDropzone.addEventListener('dragleave', () => el.imageDropzone.classList.remove('dragover'));
-    el.imageDropzone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      el.imageDropzone.classList.remove('dragover');
-      addMediaFiles(e.dataTransfer.files);
-    });
-    el.btnClearImages.addEventListener('click', () => {
-      pendingMedia = [];
-      renderMediaPreviews();
-      updateImportStats();
-    });
-    el.importKoText.addEventListener('input', updateImportStats);
-
-    // Translation buttons
-    document.getElementById('btn-auto-translate').addEventListener('click', runGeminiTranslation);
-
-    document.getElementById('btn-save-selected-terms').addEventListener('click', async () => {
-      const targetNovel = novels.find((n) => n.id === el.importNovelSelect.value) || activeNovel;
-      if (!targetNovel) return;
-      const checked = el.newTermsList.querySelectorAll('input[type="checkbox"]:checked');
-      let added = 0;
-      for (const cb of checked) {
-        const t = pendingNewTerms[Number(cb.dataset.termIdx)];
-        if (t) {
-          await ReaderDB.upsertTerm(targetNovel.id, t);
-          added++;
-        }
-      }
-      el.newTermsBox.classList.add('hidden');
-      el.translateProgress.classList.add('hidden');
-      await loadNovelContext(targetNovel.id, activeChapter?.key);
-      showToast(`已加入 ${added} 筆新詞彙`);
-      switchTab('reader');
-    });
-
-    document.getElementById('btn-copy-prompt').addEventListener('click', async () => {
-      const novel = novels.find((n) => n.id === el.importNovelSelect.value) || activeNovel;
-      const targetGlossary = novel
-        ? novel.id === activeNovel?.id
-          ? activeGlossary
-          : await ReaderDB.listGlossary(novel.id)
-        : [];
-      const koParas = splitParagraphs(el.importKoText.value);
-      const text =
-        pendingMedia.length > 0 || !koParas.length
-          ? buildMediaPrompt(novel, targetGlossary, pendingMedia.length ? pendingMedia : [{ mimeType: 'application/pdf' }], true)
-          : buildTextPrompt(novel, targetGlossary, koParas, true);
-      await navigator.clipboard.writeText(text);
-      showToast('已複製翻譯指令');
-    });
-
-    document.getElementById('btn-save-manual').addEventListener('click', async () => {
-      let novel = novels.find((n) => n.id === el.importNovelSelect.value);
-      if (!novel) {
-        const name = prompt('請先輸入這部小說的名稱：', '我的韓文小說');
-        if (!name || !name.trim()) return;
-        novel = await createNovel(name.trim());
-      }
-      const koParas = splitParagraphs(el.importKoText.value);
-      const result = parseManualTranslation(el.importZhText.value, koParas);
-      if (!result.blocks || !result.blocks.length) {
-        showToast('請先貼上翻譯好的中文內容或 JSON');
-        return;
-      }
-
-      const existingMeta = novel.id === activeNovel?.id ? chaptersMeta : await ReaderDB.listChaptersMeta(novel.id);
-      const chapterTitle = el.importChapterTitle.value.trim() || `第 ${existingMeta.length + 1} 話`;
-      const savedCh = await ReaderDB.saveChapter(novel.id, {
-        title: chapterTitle,
-        summary: result.summary || '',
-        paragraphs: result.blocks
-      });
-      if (result.summary) {
-        await ReaderDB.saveNovel({ ...novel, summary: result.summary });
-      }
-      pendingMedia = [];
-      el.importZhText.value = '';
-      await loadNovelContext(novel.id, savedCh.key);
-
-      if (result.newTerms && result.newTerms.length) {
-        const existingKo = new Set(activeGlossary.map((g) => g.ko.trim().toLowerCase()));
-        pendingNewTerms = result.newTerms.filter(
-          (t) => t.ko && t.zh && !existingKo.has(t.ko.trim().toLowerCase())
-        );
-        if (pendingNewTerms.length) {
-          renderNewTermsBox();
-          showToast('已儲存章節！可順手勾選新名詞加入詞彙表');
-          return;
-        }
-      }
-      showToast('已保留原版排版並儲存章節！');
-      switchTab('reader');
-    });
-
-    // Glossary & Novel Meta
-    document.getElementById('btn-save-novel-meta').addEventListener('click', async () => {
-      if (!activeNovel) return;
-      const updated = {
-        ...activeNovel,
-        title: el.metaTitle.value.trim() || activeNovel.title,
-        style: el.metaGenre.value.trim() || DEFAULT_STYLE,
-        summary: el.metaSummary.value.trim()
-      };
-      await ReaderDB.saveNovel(updated);
-      await loadNovelContext(activeNovel.id, activeChapter?.key);
-      showToast('已儲存小說設定');
-    });
-
-    document.getElementById('btn-delete-novel').addEventListener('click', async () => {
-      if (!activeNovel) return;
-      if (!confirm(`確定要刪除整部小說「${activeNovel.title}」與其所有章節和詞彙表嗎？`)) return;
-      await ReaderDB.deleteNovel(activeNovel.id);
-      await loadNovelContext(null);
-      showToast('已刪除小說');
-    });
-
     el.btnSidebarMergeNovel?.addEventListener('click', openMergeNovelModal);
-    el.btnMergeNovel?.addEventListener('click', openMergeNovelModal);
     const closeMergeModal = () => el.mergeNovelModal?.classList.add('hidden');
     document.getElementById('btn-close-merge-novel')?.addEventListener('click', closeMergeModal);
     document.getElementById('btn-cancel-merge')?.addEventListener('click', closeMergeModal);
@@ -3089,77 +2459,16 @@ ${glossaryLines}`;
       }
     });
 
-    document.getElementById('btn-add-term').addEventListener('click', async () => {
-      if (!activeNovel) {
-        showToast('請先選擇一部小說');
-        return;
-      }
-      const ko = el.termKo.value.trim();
-      const zh = el.termZh.value.trim();
-      const note = el.termNote.value.trim();
-      if (!ko || !zh) {
-        showToast('請填入韓文原文與中文譯名');
-        return;
-      }
-      await ReaderDB.upsertTerm(activeNovel.id, { ko, zh, note });
-      el.termKo.value = '';
-      el.termZh.value = '';
-      el.termNote.value = '';
-      activeGlossary = await ReaderDB.listGlossary(activeNovel.id);
-      renderGlossaryTab();
-      renderTopMeta();
-      showToast(`已新增詞彙：${ko} → ${zh}`);
-    });
-    el.glossarySearch.addEventListener('input', renderGlossaryTab);
-
-    // Quick term modal
-    const openQuickTerm = () => {
-      if (!activeNovel) {
-        showToast('請先選擇一部小說');
-        return;
-      }
-      closeTypo();
-      el.qtKo.value = '';
-      el.qtZh.value = '';
-      el.qtNote.value = '';
-      el.quickTermModal.classList.remove('hidden');
-      el.qtKo.focus();
-    };
-    document.getElementById('btn-quick-term').addEventListener('click', openQuickTerm);
-    document.getElementById('sheet-quick-term').addEventListener('click', openQuickTerm);
-    document.getElementById('btn-close-quick-term').addEventListener('click', () => {
-      el.quickTermModal.classList.add('hidden');
-    });
-    document.getElementById('btn-save-quick-term').addEventListener('click', async () => {
-      if (!activeNovel) return;
-      const ko = el.qtKo.value.trim();
-      const zh = el.qtZh.value.trim();
-      const note = el.qtNote.value.trim();
-      if (!ko || !zh) {
-        showToast('請填入韓文原文與中文譯名');
-        return;
-      }
-      await ReaderDB.upsertTerm(activeNovel.id, { ko, zh, note });
-      el.quickTermModal.classList.add('hidden');
-      activeGlossary = await ReaderDB.listGlossary(activeNovel.id);
-      renderGlossaryTab();
-      renderTopMeta();
-      showToast(`已加入詞彙表：${ko} → ${zh}`);
-    });
-
     // Settings Modal
     document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
     document.getElementById('btn-close-settings').addEventListener('click', () => {
       el.settingsModal.classList.add('hidden');
     });
     document.getElementById('btn-save-settings').addEventListener('click', async () => {
-      aiSettings.apiKey = el.settingApiKey.value.trim();
-      aiSettings.model = el.settingModel.value;
       cloudSyncSettings = ReaderSync.saveConfig({
         gasUrl: el.settingGasUrl.value,
         token: el.settingGasToken ? el.settingGasToken.value : ''
       });
-      await ReaderDB.setSetting('ai', aiSettings);
       applySettingsToUI();
       el.settingsModal.classList.add('hidden');
       showToast('已儲存設定');
@@ -3278,12 +2587,8 @@ ${glossaryLines}`;
     const versionEl = document.getElementById('app-version-label');
     if (versionEl) versionEl.textContent = APP_VERSION;
     registerServiceWorker();
-    const [savedUi, savedAi] = await Promise.all([
-      ReaderDB.getSetting('ui', {}),
-      ReaderDB.getSetting('ai', {})
-    ]);
+    const savedUi = await ReaderDB.getSetting('ui', {});
     uiSettings = { ...DEFAULT_UI, ...(savedUi || {}) };
-    aiSettings = { ...aiSettings, ...(savedAi || {}) };
     cloudSyncSettings = ReaderSync.loadConfig();
 
     applySettingsToUI();
