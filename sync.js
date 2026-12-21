@@ -10,6 +10,7 @@
   const STORAGE_KEY = 'kkp_cloud_sync_config';
   const TRACKER_STORAGE_KEY = 'kkp_tracker_status_cache';
   const TRACKER_FILE_PATTERN = /kkp_tracker_status\.json$/i;
+  const IGNORED_FILENAME_PATTERN = /^(?:ocr_blocks|zh_blocks|manifest)\.json$/i;
   const MAX_BATCH_FILES = 15;
   const MAX_BATCH_BYTES = 4 * 1024 * 1024; // 4 MB
   const MAX_TRUNCATION_ROUNDS = 24;
@@ -121,6 +122,10 @@
     const toFetch = [];
     for (const f of files) {
       if (!f || !f.id) continue;
+      const baseName = String(f.name || '').normalize('NFC').trim().split(/[\\/]/).pop() || '';
+      if (IGNORED_FILENAME_PATTERN.test(baseName)) {
+        continue;
+      }
       if (force) {
         toFetch.push(f);
         continue;
@@ -234,6 +239,18 @@
 
     if (payload.format === 'kkp-tracker-status-v1') {
       return { kind: 'tracker-status' };
+    }
+
+    if (payload.format === 'kkp-webtoon-chapter-v1') {
+      return { kind: 'single-chapter', mediaType: 'webtoon' };
+    }
+
+    if (
+      typeof payload.chapter_dir === 'string' ||
+      typeof payload.source_mode === 'string' ||
+      Array.isArray(payload.slices)
+    ) {
+      return { kind: 'ignored', reason: 'webtoon_pipeline_artifact' };
     }
 
     if (payload.library && Array.isArray(payload.library.novels)) {
@@ -472,9 +489,23 @@
 
   function resolveTargetNovelForFile(fileMeta, payload, kind, context) {
     const { novels, manifestById, folderToNovelId } = context;
+    const incomingMediaType =
+      payload?.format === 'kkp-webtoon-chapter-v1' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+    const scopedNovels = (novels || []).filter((n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incomingMediaType);
     const novelById = new Map((novels || []).map((n) => [n.id, n]));
+    const scopedNovelById = new Map(scopedNovels.map((n) => [n.id, n]));
     const folder = normalizeFolderName(fileMeta?.folder);
     const folderTitle = cleanFolderForTitle(folder);
+    const folderKey = folder ? `${incomingMediaType}::${folder}` : '';
+
+    const lookupFolderNovelId = (rawFolder) => {
+      if (!rawFolder) return null;
+      const typed = folderToNovelId.get(`${incomingMediaType}::${rawFolder}`);
+      if (typed && scopedNovelById.has(typed)) return typed;
+      const legacy = folderToNovelId.get(rawFolder);
+      if (legacy && scopedNovelById.has(legacy)) return legacy;
+      return null;
+    };
 
     // Check if an existing folder mapping only comes from folder-created / chapter-only files
     const isFolderNovelPlaceholder = (novelId) => {
@@ -489,20 +520,25 @@
 
     const bindNovelToPlaceholderIfUnique = (rawNovel) => {
       if (!rawNovel || typeof rawNovel !== 'object') return rawNovel;
+      const nMedia = rawNovel.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+      const nPool = (novels || []).filter((n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === nMedia);
       const explicitId = rawNovel.id ? String(rawNovel.id).trim() : '';
       const explicitTitle = String(rawNovel.title || rawNovel.novelTitle || '').normalize('NFC').trim();
-      if (explicitId && novelById.has(explicitId)) return rawNovel;
+      if (explicitId && novelById.has(explicitId)) {
+        const hit = novelById.get(explicitId);
+        if ((hit.mediaType === 'webtoon' ? 'webtoon' : 'novel') === nMedia) return rawNovel;
+      }
 
       const normExplicit = ReaderDB.normalizeTitle(explicitTitle);
       const byExactTitle = normExplicit
-        ? (novels || []).find((n) => ReaderDB.normalizeTitle(n.title) === normExplicit)
+        ? nPool.find((n) => ReaderDB.normalizeTitle(n.title) === normExplicit)
         : null;
       if (byExactTitle) {
         return { ...rawNovel, id: byExactTitle.id, preferTitle: true };
       }
 
       const byExactAlias = normExplicit
-        ? (novels || []).find((n) =>
+        ? nPool.find((n) =>
             (Array.isArray(n.aliases) ? n.aliases : []).some((a) => ReaderDB.normalizeTitle(a) === normExplicit)
           )
         : null;
@@ -511,7 +547,7 @@
       }
 
       if (explicitTitle) {
-        const placeholders = (novels || []).filter((n) => isFolderNovelPlaceholder(n.id));
+        const placeholders = nPool.filter((n) => isFolderNovelPlaceholder(n.id));
         const subMatched = placeholders.filter((n) => isOrderedSubsequence(n.title, explicitTitle));
         if (subMatched.length === 1) {
           return { ...rawNovel, id: subMatched[0].id, preferTitle: true };
@@ -543,7 +579,7 @@
 
     if (kind === 'novel') {
       const explicitId = payload.id ? String(payload.id).trim() : '';
-      const byId = explicitId ? novelById.get(explicitId) : null;
+      const byId = explicitId ? scopedNovelById.get(explicitId) : null;
       if (byId) {
         return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
       }
@@ -553,9 +589,9 @@
         return { payloadForMerge: bound, mergeOptions: { fileName: fileMeta?.name || '' } };
       }
 
-      if (folder) {
-        const mappedId = folderToNovelId.get(folder);
-        const mappedNovel = mappedId ? novelById.get(mappedId) : null;
+      if (folderKey) {
+        const mappedId = lookupFolderNovelId(folder);
+        const mappedNovel = mappedId ? scopedNovelById.get(mappedId) : null;
         if (mappedNovel && isFolderNovelPlaceholder(mappedId)) {
           return {
             payloadForMerge: { ...payload, id: mappedNovel.id, preferTitle: true },
@@ -567,7 +603,7 @@
       return { payloadForMerge: payload, mergeOptions: { fileName: fileMeta?.name || '' } };
     }
 
-    // Single-chapter, chapter-list, or glossary
+    // Single-chapter, chapter-list, or glossary (strictly scoped by mediaType)
     const explicitId = payload.novelId ? String(payload.novelId).trim() : '';
     const explicitTitle = String(
       (kind === 'single-chapter' ? payload.novelTitle : (payload.novelTitle || payload.title)) || ''
@@ -583,13 +619,31 @@
     ]
       .map((s) => String(s || '').normalize('NFC').trim())
       .filter(Boolean);
+    const mediaMeta = {
+      mediaType: incomingMediaType,
+      ...(typeof payload.cover === 'string' && payload.cover.trim() ? { cover: payload.cover.trim() } : {})
+    };
 
-    if (explicitId && novelById.has(explicitId)) {
+    if (explicitId && scopedNovelById.has(explicitId)) {
       return {
         payloadForMerge: payload,
         mergeOptions: {
+          ...mediaMeta,
           activeNovelId: explicitId,
-          activeNovelTitle: novelById.get(explicitId).title,
+          activeNovelTitle: scopedNovelById.get(explicitId).title,
+          activeNovelAliases: payloadAliases,
+          fileName: fileMeta?.name || ''
+        }
+      };
+    }
+
+    if (incomingMediaType === 'webtoon' && explicitId) {
+      return {
+        payloadForMerge: payload,
+        mergeOptions: {
+          ...mediaMeta,
+          activeNovelId: explicitId,
+          activeNovelTitle: explicitTitle || folderTitle || folder || '未命名條漫',
           activeNovelAliases: payloadAliases,
           fileName: fileMeta?.name || ''
         }
@@ -598,13 +652,13 @@
 
     if (explicitTitle) {
       let matched =
-        findBestNovelMatch(explicitTitle, novels) ||
-        (payload.shortTitle ? findBestNovelMatch(payload.shortTitle, novels) : null) ||
-        (payload.koTitle ? findBestNovelMatch(payload.koTitle, novels) : null);
+        findBestNovelMatch(explicitTitle, scopedNovels) ||
+        (payload.shortTitle ? findBestNovelMatch(payload.shortTitle, scopedNovels) : null) ||
+        (payload.koTitle ? findBestNovelMatch(payload.koTitle, scopedNovels) : null);
 
       if (!matched && folder) {
-        const mappedId = folderToNovelId.get(folder);
-        const mappedNovel = mappedId ? novelById.get(mappedId) : null;
+        const mappedId = lookupFolderNovelId(folder);
+        const mappedNovel = mappedId ? scopedNovelById.get(mappedId) : null;
         if (
           mappedNovel &&
           (isFolderNovelPlaceholder(mappedId) ||
@@ -623,6 +677,7 @@
         return {
           payloadForMerge: payload,
           mergeOptions: {
+            ...mediaMeta,
             activeNovelId: matched.id,
             activeNovelTitle: shouldPromoteTitle ? explicitTitle : matched.title,
             preferTitle: shouldPromoteTitle,
@@ -635,6 +690,7 @@
       return {
         payloadForMerge: payload,
         mergeOptions: {
+          ...mediaMeta,
           activeNovelTitle: explicitTitle,
           activeNovelAliases: payloadAliases,
           fileName: fileMeta?.name || ''
@@ -642,15 +698,16 @@
       };
     }
 
-    // Step D priority: folder -> novel.id mapping in sync_manifest
+    // Step D priority: (mediaType + folder) -> novel.id mapping in sync_manifest
     if (folder) {
-      const mappedId = folderToNovelId.get(folder);
-      if (mappedId && novelById.has(mappedId)) {
+      const mappedId = lookupFolderNovelId(folder);
+      if (mappedId && scopedNovelById.has(mappedId)) {
         return {
           payloadForMerge: payload,
           mergeOptions: {
+            ...mediaMeta,
             activeNovelId: mappedId,
-            activeNovelTitle: novelById.get(mappedId).title,
+            activeNovelTitle: scopedNovelById.get(mappedId).title,
             fileName: fileMeta?.name || ''
           }
         };
@@ -658,13 +715,14 @@
     }
 
     // Try extracting full title from first block of a single-chapter JSON before fuzzy folder matching
-    const firstBlockTitle = kind === 'single-chapter' ? inferTitleFromFirstBlock(payload) : '';
+    const firstBlockTitle = kind === 'single-chapter' && incomingMediaType !== 'webtoon' ? inferTitleFromFirstBlock(payload) : '';
     if (firstBlockTitle) {
-      const matchedByFirstBlock = findBestNovelMatch(firstBlockTitle, novels);
+      const matchedByFirstBlock = findBestNovelMatch(firstBlockTitle, scopedNovels);
       if (matchedByFirstBlock) {
         return {
           payloadForMerge: payload,
           mergeOptions: {
+            ...mediaMeta,
             activeNovelId: matchedByFirstBlock.id,
             activeNovelTitle: matchedByFirstBlock.title,
             activeNovelAliases: payloadAliases,
@@ -675,12 +733,13 @@
     }
 
     if (folder) {
-      // Fuzzy match folder name (including unique ordered subsequence) against existing novels
-      const matchedByFolder = findBestNovelMatch(folderTitle || folder, novels);
+      // Fuzzy match folder name (including unique ordered subsequence) against existing scoped novels
+      const matchedByFolder = findBestNovelMatch(folderTitle || folder, scopedNovels);
       if (matchedByFolder) {
         return {
           payloadForMerge: payload,
           mergeOptions: {
+            ...mediaMeta,
             activeNovelId: matchedByFolder.id,
             activeNovelTitle: matchedByFolder.title,
             fileName: fileMeta?.name || ''
@@ -693,6 +752,7 @@
         return {
           payloadForMerge: payload,
           mergeOptions: {
+            ...mediaMeta,
             activeNovelTitle: firstBlockTitle,
             activeNovelAliases: [folderTitle, folder].filter(Boolean),
             fileName: fileMeta?.name || ''
@@ -704,6 +764,7 @@
       return {
         payloadForMerge: payload,
         mergeOptions: {
+          ...mediaMeta,
           activeNovelTitle: folderTitle || folder,
           activeNovelAliases: [folder].filter(Boolean),
           fileName: fileMeta?.name || ''
@@ -714,11 +775,12 @@
     // Fallback when file is in Drive root without folder
     const filePrefix = inferTitleFromFileName(fileMeta?.name);
     if (filePrefix) {
-      const matchedByFile = findBestNovelMatch(filePrefix, novels);
+      const matchedByFile = findBestNovelMatch(filePrefix, scopedNovels);
       if (matchedByFile) {
         return {
           payloadForMerge: payload,
           mergeOptions: {
+            ...mediaMeta,
             activeNovelId: matchedByFile.id,
             activeNovelTitle: matchedByFile.title,
             fileName: fileMeta?.name || ''
@@ -728,6 +790,7 @@
       return {
         payloadForMerge: payload,
         mergeOptions: {
+          ...mediaMeta,
           activeNovelTitle: filePrefix,
           fileName: fileMeta?.name || ''
         }
@@ -737,7 +800,8 @@
     return {
       payloadForMerge: payload,
       mergeOptions: {
-        activeNovelTitle: '雲端匯入小說',
+        ...mediaMeta,
+        activeNovelTitle: incomingMediaType === 'webtoon' ? '雲端匯入條漫' : '雲端匯入小說',
         fileName: fileMeta?.name || ''
       }
     };
@@ -843,7 +907,8 @@
       manifestById.set(String(rec.fileId), rec);
       const normFolder = normalizeFolderName(rec.folder);
       if (normFolder && rec.novelId && rec.status === 'synced') {
-        folderToNovelId.set(normFolder, rec.novelId);
+        const recMedia = rec.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+        folderToNovelId.set(`${recMedia}::${normFolder}`, rec.novelId);
       }
     }
 
@@ -1042,8 +1107,10 @@
         if (fileNovelId && !primaryNovelId) {
           primaryNovelId = fileNovelId;
         }
+        const fileMediaType =
+          classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
         if (folder && fileNovelId && classification.kind !== 'library') {
-          folderToNovelId.set(folder, fileNovelId);
+          folderToNovelId.set(`${fileMediaType}::${folder}`, fileNovelId);
         }
 
         addedChapters += stats.addedChapters || 0;
@@ -1078,6 +1145,7 @@
           modifiedTime,
           novelId: fileNovelId,
           novelIds: touchedIds,
+          mediaType: fileMediaType,
           payloadKind: classification.kind,
           status: 'synced',
           updatedAt: Date.now()

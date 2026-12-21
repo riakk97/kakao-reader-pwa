@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.4.7';
+  const APP_VERSION = 'v1.5.0';
   const DEFAULT_STYLE = '台灣繁體中文小說文筆，語句自然流暢、符合台灣用語習慣，忠實保留韓文語氣、稱謂與敬語層次。';
 
   const DEFAULT_UI = {
@@ -31,6 +31,11 @@
   let trackerSyncRunning = false;
   let trackerFilter = 'all';
 
+  let libraryOverview = [];
+  let libraryFilter = 'all';
+  let librarySort = 'recent';
+  let currentTab = 'library';
+
   let pendingMedia = [];
   let pendingNewTerms = [];
   let currentDrawerTab = 'chapters';
@@ -48,7 +53,19 @@
   const el = {
     sidebar: document.getElementById('sidebar'),
     drawerBackdrop: document.getElementById('drawer-backdrop'),
-    novelList: document.getElementById('novel-list'),
+    btnSidebarGoLibrary: document.getElementById('btn-sidebar-go-library'),
+    sidebarCurrentBookTitle: document.getElementById('sidebar-current-book-title'),
+    sidebarCurrentBookBadge: document.getElementById('sidebar-current-book-badge'),
+    libraryStatsText: document.getElementById('library-stats-text'),
+    librarySearch: document.getElementById('library-search'),
+    librarySort: document.getElementById('library-sort'),
+    libraryFilters: document.getElementById('library-filters'),
+    libraryContinueWrap: document.getElementById('library-continue-wrap'),
+    libraryGrid: document.getElementById('library-grid'),
+    btnLibraryMerge: document.getElementById('btn-library-merge'),
+    btnLibraryImport: document.getElementById('btn-library-import'),
+    btnLibraryNew: document.getElementById('btn-library-new'),
+    typoWebtoonNote: document.getElementById('typo-webtoon-note'),
     chapterList: document.getElementById('chapter-list'),
     bookmarkList: document.getElementById('bookmark-list'),
     chapterCount: document.getElementById('chapter-count'),
@@ -154,6 +171,7 @@
 
   const ICONS = {
     book: '<path d="M2 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M22 5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v15a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2z"/>',
+    library: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     bookmark: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>',
     close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
@@ -301,6 +319,12 @@
       el.cloudSyncStatusPill.textContent = ready ? '已設定' : '未設定';
       el.cloudSyncStatusPill.classList.toggle('ready', ready);
     }
+
+    const webtoon = isWebtoonContext();
+    el.typoWebtoonNote?.classList.toggle('hidden', !webtoon);
+    document.querySelectorAll('.typo-novel-only').forEach((node) => {
+      node.classList.toggle('hidden', webtoon);
+    });
   }
 
   async function persistUiSettings() {
@@ -339,12 +363,18 @@
     }
   }
 
+  function isWebtoonContext() {
+    return Boolean(activeNovel?.mediaType === 'webtoon' || activeChapter?.mediaType === 'webtoon');
+  }
+
   function isPagedMode() {
-    return uiSettings.readingLayout !== 'scroll' && Boolean(activeNovel && activeChapter);
+    return !isWebtoonContext() && uiSettings.readingLayout !== 'scroll' && Boolean(activeNovel && activeChapter);
   }
 
   function applyPagedModeClass() {
+    const webtoon = isWebtoonContext() && Boolean(activeNovel && activeChapter);
     const paged = isPagedMode();
+    el.tabReader.classList.toggle('webtoon-mode', webtoon);
     el.tabReader.classList.toggle('paged-mode', paged);
     el.readerPageStatus.classList.toggle('hidden', !paged);
     if (el.btnLayoutPaged) el.btnLayoutPaged.classList.toggle('active', uiSettings.readingLayout !== 'scroll');
@@ -481,6 +511,8 @@
   }
 
   function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false } = {}) {
+    currentTab = tabName;
+    document.body.classList.toggle('on-reader-tab', tabName === 'reader');
     if (tabName !== 'reader' || !preserveImmersive) {
       setImmersive(false);
     }
@@ -490,7 +522,9 @@
     document.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `tab-${tabName}`);
     });
-    if (tabName === 'reader' && isPagedMode() && !skipPaginationRecalc) {
+    if (tabName === 'library') {
+      refreshLibraryOverview().catch(() => renderLibraryTab());
+    } else if (tabName === 'reader' && isPagedMode() && !skipPaginationRecalc) {
       requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
     } else if (tabName === 'tracker') {
       renderTrackerTab();
@@ -593,7 +627,13 @@
     }
 
     activeChapter = targetKey ? await ReaderDB.getChapter(targetKey) : null;
+    applySettingsToUI();
     renderAll();
+    if (currentTab === 'library') {
+      await refreshLibraryOverview();
+    } else {
+      refreshLibraryOverview().catch(() => {});
+    }
     if (activeChapter) {
       restoreScrollForChapter(activeChapter.key);
     }
@@ -629,30 +669,263 @@
     renderSidebar();
     renderTopMeta();
     renderReader();
+    renderLibraryTab();
     renderImportSelect();
     renderGlossaryTab();
     renderMediaPreviews();
     updateImportStats();
   }
 
+  function coverPaletteIndex(str) {
+    let hash = 0;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+    }
+    return hash % 6;
+  }
+
+  function buildCoverMarkup(item) {
+    const isWebtoon = item.mediaType === 'webtoon';
+    const safeCover = item.cover && isSafeImageSrc(item.cover) ? item.cover : '';
+    if (safeCover) {
+      return `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(item.novel.title)}" loading="lazy" decoding="async" />`;
+    }
+    const pal = coverPaletteIndex(item.novel.title || item.novel.id);
+    const alias = Array.isArray(item.novel.aliases) && item.novel.aliases.length ? item.novel.aliases[0] : '';
+    return `
+      <div class="lib-gen-cover lib-gen-cover-${pal}">
+        <div class="lib-gen-cover-tag">${isWebtoon ? 'WEBTOON' : 'NOVEL'}</div>
+        <div class="lib-gen-cover-title">${escapeHtml(item.novel.title)}</div>
+        <div class="lib-gen-cover-sub">${escapeHtml(alias)}</div>
+      </div>
+    `;
+  }
+
+  function formatRelativeTime(ts) {
+    if (!ts) return '';
+    const diff = Date.now() - ts;
+    if (diff < 60 * 1000) return '剛剛';
+    if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分鐘前`;
+    if (diff < 24 * 60 * 60 * 1000) return `${Math.floor(diff / 3600000)} 小時前`;
+    const d = new Date(ts);
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  async function refreshLibraryOverview() {
+    try {
+      libraryOverview = await ReaderDB.getLibraryOverview();
+    } catch {
+      libraryOverview = [];
+    }
+    renderLibraryTab();
+  }
+
+  function renderLibraryTab() {
+    if (!el.libraryGrid || !el.libraryFilters || !el.libraryStatsText) return;
+
+    const allItems = Array.isArray(libraryOverview) ? libraryOverview : [];
+    const novelCount = allItems.filter((it) => it.mediaType !== 'webtoon').length;
+    const webtoonCount = allItems.filter((it) => it.mediaType === 'webtoon').length;
+
+    if (el.btnLibraryMerge) {
+      el.btnLibraryMerge.classList.toggle('hidden', allItems.length < 2);
+    }
+
+    if (!allItems.length) {
+      el.libraryStatsText.textContent = '尚無作品・匯入 JSON 或點右上角掃描雲端更新';
+    } else {
+      const parts = [`共 ${allItems.length} 部`];
+      if (novelCount) parts.push(`小說 ${novelCount}`);
+      if (webtoonCount) parts.push(`條漫 ${webtoonCount}`);
+      el.libraryStatsText.textContent = parts.join('・');
+    }
+
+    const filterDefs = [
+      { id: 'all', label: '全部', count: allItems.length },
+      { id: 'novel', label: '小說', count: novelCount },
+      { id: 'webtoon', label: '條漫', count: webtoonCount }
+    ];
+    el.libraryFilters.innerHTML = filterDefs
+      .map(
+        (f) => `
+        <button class="tracker-filter-btn ${libraryFilter === f.id ? 'active' : ''}" type="button" data-lib-filter="${f.id}">
+          <span>${f.label}</span>
+          <span class="tracker-filter-count">${f.count}</span>
+        </button>
+      `
+      )
+      .join('');
+    el.libraryFilters.querySelectorAll('[data-lib-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        libraryFilter = btn.dataset.libFilter || 'all';
+        renderLibraryTab();
+      });
+    });
+
+    // Continue Reading hero card
+    const withChapters = allItems.filter((it) => it.chapterCount > 0);
+    const continueItem =
+      withChapters
+        .filter((it) => it.lastReadAt > 0)
+        .sort((a, b) => b.lastReadAt - a.lastReadAt)[0] ||
+      withChapters.find((it) => activeNovel && it.novel.id === activeNovel.id) ||
+      null;
+
+    if (el.libraryContinueWrap) {
+      if (continueItem) {
+        const isWebtoon = continueItem.mediaType === 'webtoon';
+        const lastTitle = continueItem.progress?.lastChapterTitle || continueItem.firstChapterTitle || '第 1 話';
+        const chIdx = continueItem.currentChapterIndex >= 0 ? continueItem.currentChapterIndex + 1 : 0;
+        const pct = Math.round((continueItem.currentChapterPercent || 0) * 100);
+        const progRatio =
+          continueItem.chapterCount > 0 && chIdx > 0
+            ? Math.min(100, Math.round(((chIdx - 1 + (continueItem.currentChapterPercent || 0)) / continueItem.chapterCount) * 100))
+            : pct;
+        const relTime = formatRelativeTime(continueItem.lastReadAt);
+        const metaParts = [lastTitle];
+        if (chIdx > 0) metaParts.push(`${chIdx}/${continueItem.chapterCount} 話`);
+        if (pct > 2) metaParts.push(`本話 ${pct}%`);
+        if (relTime) metaParts.push(relTime);
+
+        el.libraryContinueWrap.classList.remove('hidden');
+        el.libraryContinueWrap.innerHTML = `
+          <div class="card library-continue-card" data-open-novel="${escapeHtml(continueItem.novel.id)}" role="button" tabindex="0">
+            <div class="library-continue-thumb">${buildCoverMarkup(continueItem)}</div>
+            <div class="library-continue-info">
+              <div class="library-continue-eyebrow">
+                <span>繼續閱讀</span>
+                <span class="media-pill ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
+              </div>
+              <div class="library-continue-title">${escapeHtml(continueItem.novel.title)}</div>
+              <div class="library-continue-meta">${escapeHtml(metaParts.join(' · '))}</div>
+              <div class="library-progress-bar"><div class="library-progress-fill" style="width:${progRatio}%"></div></div>
+            </div>
+            <button class="btn btn-primary library-continue-cta" type="button">閱讀</button>
+          </div>
+        `;
+        el.libraryContinueWrap.querySelector('[data-open-novel]')?.addEventListener('click', async () => {
+          await saveCurrentScrollNow();
+          await loadNovelContext(continueItem.novel.id);
+          switchTab('reader');
+        });
+      } else {
+        el.libraryContinueWrap.classList.add('hidden');
+        el.libraryContinueWrap.innerHTML = '';
+      }
+    }
+
+    // Filter + Search + Sort
+    const q = (el.librarySearch?.value || '').trim().toLowerCase();
+    let list = allItems.filter((it) => {
+      if (libraryFilter === 'webtoon' && it.mediaType !== 'webtoon') return false;
+      if (libraryFilter === 'novel' && it.mediaType === 'webtoon') return false;
+      if (!q) return true;
+      const hay = [it.novel.title, ...(Array.isArray(it.novel.aliases) ? it.novel.aliases : [])]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (librarySort === 'updated') {
+      list = [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    } else if (librarySort === 'title') {
+      list = [...list].sort((a, b) => String(a.novel.title || '').localeCompare(String(b.novel.title || ''), 'zh-Hant'));
+    } else {
+      list = [...list].sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    }
+
+    el.libraryGrid.innerHTML = '';
+    if (!allItems.length) {
+      el.libraryGrid.innerHTML = `
+        <div class="card library-empty-card">
+          <div class="empty-icon">${iconSvg('library', 'ui-ico-xl')}</div>
+          <h2>書庫目前是空的</h2>
+          <p class="hint" style="margin:8px auto 16px;max-width:420px;">
+            點右上角「掃描雲端更新」同步小說與條漫，或手動匯入本機 JSON 檔案。
+          </p>
+          <div class="inline-row wrap-row" style="justify-content:center;">
+            <button id="btn-lib-empty-import" class="btn btn-primary" type="button">${iconSvg('import', 'ui-ico-sm')}<span>匯入 JSON 檔</span></button>
+            <button id="btn-lib-empty-sync" class="btn btn-secondary" type="button">${iconSvg('cloudSync', 'ui-ico-sm')}<span>掃描雲端更新</span></button>
+          </div>
+        </div>
+      `;
+      el.libraryGrid.querySelector('#btn-lib-empty-import')?.addEventListener('click', () => el.inputImportLibrary.click());
+      el.libraryGrid.querySelector('#btn-lib-empty-sync')?.addEventListener('click', () => runCloudSyncAction({ force: false }));
+      return;
+    }
+
+    if (!list.length) {
+      el.libraryGrid.innerHTML = `
+        <div class="card library-empty-card">
+          <p class="hint">目前篩選或搜尋條件下沒有符合的作品。</p>
+        </div>
+      `;
+      return;
+    }
+
+    list.forEach((item) => {
+      const isWebtoon = item.mediaType === 'webtoon';
+      const isActive = Boolean(activeNovel && item.novel.id === activeNovel.id);
+      const card = document.createElement('article');
+      card.className = `library-card ${isActive ? 'is-active' : ''}`;
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+
+      const countLabel = `${item.chapterCount} 話`;
+      let metaText = item.chapterCount ? `最新：${item.latestChapterTitle || ''}` : '尚無章節';
+      let progRatio = 0;
+      if (item.chapterCount > 0 && item.lastReadAt > 0 && item.progress?.lastChapterTitle) {
+        const chIdx = item.currentChapterIndex >= 0 ? item.currentChapterIndex + 1 : 1;
+        const pct = Math.round((item.currentChapterPercent || 0) * 100);
+        metaText = `讀到 ${item.progress.lastChapterTitle}${pct > 2 ? ` (${pct}%)` : ''}`;
+        progRatio = Math.min(100, Math.round(((chIdx - 1 + (item.currentChapterPercent || 0)) / item.chapterCount) * 100));
+      }
+
+      card.innerHTML = `
+        <div class="library-cover">
+          <span class="library-type-badge ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
+          <span class="library-count-badge">${escapeHtml(countLabel)}</span>
+          ${buildCoverMarkup(item)}
+        </div>
+        <div class="library-card-body">
+          <div class="library-card-title">${escapeHtml(item.novel.title)}</div>
+          <div class="library-card-meta">${escapeHtml(metaText)}</div>
+          <div class="library-progress-bar"><div class="library-progress-fill" style="width:${progRatio}%"></div></div>
+        </div>
+      `;
+
+      const openBook = async () => {
+        await saveCurrentScrollNow();
+        await loadNovelContext(item.novel.id);
+        switchTab('reader');
+      };
+      card.addEventListener('click', openBook);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openBook();
+        }
+      });
+
+      el.libraryGrid.appendChild(card);
+    });
+  }
+
   function renderSidebar() {
     const canMerge = novels.length >= 2 && Boolean(activeNovel);
     el.btnSidebarMergeNovel?.classList.toggle('hidden', !canMerge);
-    el.novelList.innerHTML = '';
-    if (!novels.length) {
-      el.novelList.innerHTML = '<li class="muted" style="padding:8px;">尚未匯入任何小說</li>';
-    } else {
-      novels.forEach((novel) => {
-        const li = document.createElement('li');
-        li.className = `list-item ${activeNovel && novel.id === activeNovel.id ? 'active' : ''}`;
-        li.innerHTML = `<span class="list-item-title icon-label">${iconSvg('book', 'ui-ico-sm')}<span>${escapeHtml(novel.title)}</span></span>`;
-        li.addEventListener('click', async () => {
-          await saveCurrentScrollNow();
-          await loadNovelContext(novel.id);
-          if (isMobileViewport()) closeDrawer();
-        });
-        el.novelList.appendChild(li);
-      });
+    if (el.sidebarCurrentBookTitle) {
+      el.sidebarCurrentBookTitle.textContent = activeNovel ? activeNovel.title : '尚未選擇作品';
+    }
+    if (el.sidebarCurrentBookBadge) {
+      if (activeNovel) {
+        const isWebtoon = isWebtoonContext();
+        el.sidebarCurrentBookBadge.textContent = isWebtoon ? '條漫' : '小說';
+        el.sidebarCurrentBookBadge.classList.remove('hidden');
+      } else {
+        el.sidebarCurrentBookBadge.classList.add('hidden');
+      }
     }
 
     el.chapterList.innerHTML = '';
@@ -796,12 +1069,57 @@
       return;
     }
 
+    const webtoon = isWebtoonContext();
     const paged = isPagedMode();
     const mode = uiSettings.readingMode;
     const dateStr = activeChapter.createdAt ? new Date(activeChapter.createdAt).toLocaleDateString('zh-TW') : '';
     const sourceLink = activeChapter.sourceUrl
       ? `<a href="${escapeHtml(activeChapter.sourceUrl)}" target="_blank" rel="noopener" style="color:var(--primary-text);text-decoration:none;">原網頁 ↗</a>`
       : '';
+
+    if (webtoon) {
+      const stripBlocks = (activeChapter.paragraphs || []).filter((p) => p && p.type === 'image' && isSafeImageSrc(p.src));
+      const receivedCount = Array.isArray(activeChapter.receivedParts) ? activeChapter.receivedParts.length : null;
+      const totalParts = Number.isInteger(activeChapter.partCount) ? activeChapter.partCount : null;
+      const isPartial = totalParts && totalParts > 1 && receivedCount !== null && receivedCount < totalParts;
+
+      let wHtml = `
+        <header class="webtoon-header">
+          <div class="webtoon-header-meta">
+            <span class="media-pill is-webtoon">條漫</span>
+            <span>${escapeHtml(activeNovel.title)}</span>
+            ${stripBlocks.length ? `<span>· ${stripBlocks.length} 條</span>` : ''}
+          </div>
+          <h1 class="webtoon-header-title">${escapeHtml(activeChapter.title)}</h1>
+        </header>
+      `;
+      if (isPartial) {
+        wHtml += `<div class="webtoon-partial-banner">本話尚未同步完整（已收到 ${receivedCount} / ${totalParts} 分片），請再按一次「掃描雲端更新」或補匯入其餘分片。</div>`;
+      }
+      if (!stripBlocks.length) {
+        wHtml += `<div class="empty-state"><p class="hint">本話尚無條漫圖片資料。</p></div>`;
+      } else {
+        wHtml += `<div class="webtoon-canvas">${stripBlocks
+          .map(
+            (blk, i) =>
+              `<img class="webtoon-strip" src="${escapeHtml(blk.src)}" alt="${escapeHtml(blk.alt || `${activeChapter.title} 第 ${i + 1} 條`)}" loading="lazy" decoding="async" />`
+          )
+          .join('')}</div>`;
+      }
+      el.readerContent.innerHTML = wHtml;
+
+      const idxW = chaptersMeta.findIndex((c) => c.key === activeChapter.key);
+      const hasPrevW = idxW > 0;
+      const hasNextW = idxW >= 0 && idxW < chaptersMeta.length - 1;
+      el.readerFooterNav.classList.remove('hidden');
+      el.btnPrevChapter.disabled = !hasPrevW;
+      el.btnNextChapter.disabled = !hasNextW;
+      el.mobPrevChapter.disabled = !hasPrevW;
+      el.mobNextChapter.disabled = !hasNextW;
+      el.readerProgress.textContent = idxW >= 0 ? `第 ${idxW + 1} / ${chaptersMeta.length} 話` : '';
+      return;
+    }
+
     const visibleBlocks = activeChapter.paragraphs.filter((p) => p && p.type !== 'blank').length;
 
     let html = `
@@ -1420,8 +1738,11 @@ ${glossaryLines}`;
   }
 
   function openMergeNovelModal() {
+    if (!activeNovel && novels.length > 0) {
+      activeNovel = novels[0];
+    }
     if (!activeNovel || novels.length < 2) {
-      showToast('書架至少需要 2 部小說才能合併');
+      showToast('書庫至少需要 2 部作品才能合併');
       return;
     }
     el.mergeSourceTitle.textContent = activeNovel.title;
@@ -2002,6 +2323,9 @@ ${glossaryLines}`;
     }
 
     const percent = computeCurrentScrollPercent();
+    if (isWebtoonContext()) {
+      snippet = `條漫進度 ${Math.round(percent * 100)}%`;
+    }
     await ReaderDB.addBookmark(activeNovel.id, {
       chapterKey: activeChapter.key,
       chapterTitle: activeChapter.title,
@@ -2026,6 +2350,21 @@ ${glossaryLines}`;
     document.getElementById('btn-toggle-sidebar').addEventListener('click', toggleDrawer);
     el.drawerBackdrop.addEventListener('click', closeDrawer);
     document.getElementById('mob-open-drawer').addEventListener('click', openDrawer);
+
+    el.btnSidebarGoLibrary?.addEventListener('click', () => {
+      if (isMobileViewport()) closeDrawer();
+      switchTab('library');
+    });
+    el.librarySearch?.addEventListener('input', renderLibraryTab);
+    el.librarySort?.addEventListener('change', () => {
+      librarySort = el.librarySort.value || 'recent';
+      renderLibraryTab();
+    });
+    el.btnLibraryMerge?.addEventListener('click', openMergeNovelModal);
+    el.btnLibraryImport?.addEventListener('click', () => el.inputImportLibrary.click());
+    el.btnLibraryNew?.addEventListener('click', () => {
+      document.getElementById('btn-new-novel')?.click();
+    });
 
     el.chapterSearch.addEventListener('input', renderSidebar);
     el.btnSortChapters.addEventListener('click', async () => {
@@ -2175,7 +2514,7 @@ ${glossaryLines}`;
       if (e.target.closest('a, button, .para-ko-btn, .chapter-img-frame')) return;
 
       if (!isPagedMode()) {
-        if (!isMobileViewport() || e.target.closest('.para-block.tappable')) return;
+        if (!isMobileViewport() || (!isWebtoonContext() && e.target.closest('.para-block.tappable'))) return;
         setImmersive(!immersiveMode);
         return;
       }
@@ -2367,9 +2706,22 @@ ${glossaryLines}`;
             continue;
           }
 
+          if (payload && typeof payload === 'object') {
+            const cls = ReaderSync.classifyCloudPayload(payload);
+            if (cls.kind === 'tracker-status') {
+              ReaderSync.saveTrackerStatus(payload);
+              renderTrackerTab();
+              continue;
+            }
+            if (cls.kind === 'ignored') {
+              continue;
+            }
+          }
+
+          const isWebtoonFile = Boolean(payload && (payload.format === 'kkp-webtoon-chapter-v1' || payload.mediaType === 'webtoon'));
           const stats = await ReaderDB.mergeLibraryPayload(payload, {
-            activeNovelId: targetNovelId,
-            activeNovelTitle: targetNovelTitle,
+            activeNovelId: isWebtoonFile ? undefined : targetNovelId,
+            activeNovelTitle: isWebtoonFile ? undefined : targetNovelTitle,
             fileName: file.name
           });
 
@@ -2383,7 +2735,7 @@ ${glossaryLines}`;
           totalStats.skippedTerms += stats.skippedTerms;
           if (stats.primaryNovelId) {
             totalStats.primaryNovelId = stats.primaryNovelId;
-            if (!targetNovelId) {
+            if (!targetNovelId && !isWebtoonFile) {
               targetNovelId = stats.primaryNovelId;
               const created = await ReaderDB.getNovel(targetNovelId);
               targetNovelTitle = created?.title || targetNovelTitle;
@@ -2827,6 +3179,8 @@ ${glossaryLines}`;
     applySettingsToUI();
     bindEvents();
     await loadNovelContext(uiSettings.activeNovelId);
+    await refreshLibraryOverview();
+    switchTab('library');
     renderTrackerTab();
   }
 
