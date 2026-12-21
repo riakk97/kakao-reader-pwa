@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kkp-reader-shell-v1.4.6';
+const CACHE_NAME = 'kkp-reader-shell-v1.4.7';
 const FONT_CACHE_NAME = 'kkp-reader-fonts-v1';
 const PRECACHE_URLS = [
   './',
@@ -16,7 +16,18 @@ const PRECACHE_URLS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map(async (u) => {
+            const res = await fetch(new Request(u, { cache: 'reload' }));
+            if (!res || !res.ok) throw new Error(`Precache failed: ${u}`);
+            await cache.put(u, res);
+          })
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -67,21 +78,20 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = (await cache.match('./index.html')) || (await cache.match('./'));
-        const networkPromise = fetch(request)
-          .then((res) => {
-            if (res && res.ok) {
-              cache.put('./index.html', res.clone());
-            }
+        try {
+          const res = await fetch(new Request(request, { cache: 'no-cache' }));
+          if (res && res.ok) {
+            await cache.put('./index.html', res.clone());
             return res;
-          })
-          .catch(() => null);
-
-        if (cached) {
-          event.waitUntil(networkPromise);
-          return cached;
+          }
+        } catch {
+          // Offline or network error: fall back to cache
         }
-        return (await networkPromise) || new Response('離線且尚無快取頁面', { status: 503 });
+        return (
+          (await cache.match('./index.html')) ||
+          (await cache.match('./')) ||
+          new Response('離線且尚無快取頁面', { status: 503 })
+        );
       })
     );
     return;
@@ -89,21 +99,16 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(request, { ignoreSearch: true });
-      const networkPromise = fetch(request)
-        .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            cache.put(request, res.clone());
-          }
+      try {
+        const res = await fetch(new Request(request, { cache: 'no-cache' }));
+        if (res && res.ok && res.type === 'basic') {
+          await cache.put(request, res.clone());
           return res;
-        })
-        .catch(() => null);
-
-      if (cached) {
-        event.waitUntil(networkPromise);
-        return cached;
+        }
+      } catch {
+        // Offline or network error: fall back to cache
       }
-      return (await networkPromise) || Response.error();
+      return (await cache.match(request, { ignoreSearch: true })) || Response.error();
     })
   );
 });

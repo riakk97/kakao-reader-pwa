@@ -2,6 +2,7 @@
 (function () {
   'use strict';
 
+  const APP_VERSION = 'v1.4.7';
   const DEFAULT_STYLE = '台灣繁體中文小說文筆，語句自然流暢、符合台灣用語習慣，忠實保留韓文語氣、稱謂與敬語層次。';
 
   const DEFAULT_UI = {
@@ -2763,18 +2764,57 @@ ${glossaryLines}`;
         }
       });
     }
+
+    document.getElementById('btn-force-app-update')?.addEventListener('click', async () => {
+      showToast('正在檢查並更新至最新版...');
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.update().catch(() => {})));
+          await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(
+            keys
+              .filter((k) => k.startsWith('kkp-reader-shell-'))
+              .map((k) => caches.delete(k).catch(() => {}))
+          );
+        }
+      } catch {
+        // Proceed with reload even if cache/SW cleanup fails
+      }
+      window.location.reload();
+    });
   }
 
   function registerServiceWorker() {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .register('./sw.js', { scope: './' })
-        .then((reg) => reg.update().catch(() => {}))
-        .catch(() => {});
-    }
+    if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || swReloading) return;
+      swReloading = true;
+      window.location.reload();
+    });
+
+    navigator.serviceWorker
+      .register('./sw.js', { scope: './', updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
   }
 
   async function init() {
+    const versionEl = document.getElementById('app-version-label');
+    if (versionEl) versionEl.textContent = APP_VERSION;
     registerServiceWorker();
     const [savedUi, savedAi] = await Promise.all([
       ReaderDB.getSetting('ui', {}),
