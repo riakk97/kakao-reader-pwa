@@ -9,6 +9,7 @@
 
   const STORAGE_KEY = 'kkp_cloud_sync_config';
   const TRACKER_STORAGE_KEY = 'kkp_tracker_status_cache';
+  const WAITFREE_OVERRIDES_KEY = 'kkp_waitfree_overrides_v1';
   const TRACKER_FILE_PATTERN = /kkp_tracker_status\.json$/i;
   const IGNORED_FILENAME_PATTERN = /^(?:ocr_blocks|zh_blocks|manifest)\.json$/i;
   const MAX_BATCH_FILES = 15;
@@ -69,6 +70,157 @@
       // Ignore storage quota errors
     }
     return payload;
+  }
+
+  function loadWaitfreeOverrides() {
+    try {
+      if (typeof localStorage === 'undefined') return {};
+      const raw = localStorage.getItem(WAITFREE_OVERRIDES_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveWaitfreeOverride(novelId, periodMinutes) {
+    const id = String(novelId || '').trim();
+    const period = Math.max(1, Number(periodMinutes) || 1440);
+    const map = loadWaitfreeOverrides();
+    if (!id) return map;
+    const now = Date.now();
+    map[id] = {
+      resetAt: new Date(now).toISOString(),
+      nextFreeAt: new Date(now + period * 60000).toISOString(),
+      periodMinutes: period
+    };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(WAITFREE_OVERRIDES_KEY, JSON.stringify(map));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    return map;
+  }
+
+  function clearWaitfreeOverride(novelId) {
+    const id = String(novelId || '').trim();
+    const map = loadWaitfreeOverrides();
+    if (!id || !(id in map)) return map;
+    delete map[id];
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(WAITFREE_OVERRIDES_KEY, JSON.stringify(map));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    return map;
+  }
+
+  function formatPeriodLabel(periodMinutes) {
+    const m = Number(periodMinutes || 0);
+    if (!Number.isFinite(m) || m <= 0) return '等待免費';
+    if (m % 60 === 0) return `${m / 60}小時免費`;
+    return `${m}分鐘免費`;
+  }
+
+  function formatNextFreeTimeLabel(ms, nowMs) {
+    if (!Number.isFinite(ms)) return '';
+    const d = new Date(ms);
+    const nowD = new Date(nowMs);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const sameDay =
+      d.getFullYear() === nowD.getFullYear() &&
+      d.getMonth() === nowD.getMonth() &&
+      d.getDate() === nowD.getDate();
+    if (sameDay) return `${hh}:${mm}`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+
+  function resolveWaitfreeState(trackerNovel, overrides = null, nowMs = Date.now()) {
+    const wf = trackerNovel && typeof trackerNovel.waitfree === 'object' ? trackerNovel.waitfree : null;
+    const remote = trackerNovel && typeof trackerNovel.remote === 'object' ? trackerNovel.remote : null;
+    const ovMap = overrides && typeof overrides === 'object' ? overrides : loadWaitfreeOverrides();
+    const ov = trackerNovel && trackerNovel.id ? ovMap[trackerNovel.id] || null : null;
+
+    const periodMinutes =
+      Number(ov?.periodMinutes || wf?.periodMinutes || remote?.waitfreePeriodMinutes || 0) || null;
+    const supported = Boolean(wf?.supported || remote?.isWaitfree || ov);
+    if (!supported) return { supported: false };
+
+    const ovResetMs = Date.parse(ov?.resetAt || '');
+    const serverCheckedMs = Date.parse(wf?.checkedAt || '');
+    const useManual =
+      Boolean(ov) &&
+      Number.isFinite(ovResetMs) &&
+      (!Number.isFinite(serverCheckedMs) || ovResetMs > serverCheckedMs);
+
+    const periodLabel = formatPeriodLabel(periodMinutes);
+    const ownTickets = Number(wf?.ownTickets || 0) || 0;
+    const rentalTickets = Number(wf?.rentalTickets || 0) || 0;
+
+    let nextFreeMs = NaN;
+    let isReady = false;
+    let source = 'public';
+    let isCached = false;
+
+    if (useManual) {
+      source = 'manual';
+      nextFreeMs = Date.parse(ov.nextFreeAt || '');
+      isReady = Number.isFinite(nextFreeMs) && nextFreeMs <= nowMs;
+    } else if (wf && wf.supported && wf.source === 'cdp') {
+      source = 'cdp';
+      isCached = Boolean(wf.cached);
+      nextFreeMs = Date.parse(wf.nextFreeAt || '');
+      isReady = Boolean(wf.chargedComplete) || (Number.isFinite(nextFreeMs) && nextFreeMs <= nowMs);
+    } else {
+      source = 'public';
+      nextFreeMs = NaN;
+      isReady = false;
+    }
+
+    const remainingMs = Number.isFinite(nextFreeMs) ? Math.max(0, nextFreeMs - nowMs) : null;
+    const hasTimer = Boolean(isReady || (Number.isFinite(nextFreeMs) && nextFreeMs > nowMs));
+
+    let countdownText = `每 ${periodLabel}（尚未計時）`;
+    let shortBadgeText = '';
+    if (isReady) {
+      countdownText = '可免費閱讀';
+      shortBadgeText = '可免費';
+    } else if (Number.isFinite(remainingMs) && remainingMs > 0) {
+      const totalMins = Math.max(1, Math.ceil(remainingMs / 60000));
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      if (h > 0) {
+        countdownText = m > 0 ? `${h} 小時 ${m} 分後免費` : `${h} 小時後免費`;
+        shortBadgeText = m > 0 ? `${h}h ${m}m` : `${h}h`;
+      } else {
+        countdownText = `${m} 分後免費`;
+        shortBadgeText = `${m}m`;
+      }
+    }
+
+    return {
+      supported: true,
+      source,
+      isManualOverride: useManual,
+      isCached,
+      isReady,
+      hasTimer,
+      periodMinutes,
+      periodLabel,
+      nextFreeAt: Number.isFinite(nextFreeMs) ? new Date(nextFreeMs).toISOString() : null,
+      nextFreeTimeLabel: !isReady && Number.isFinite(nextFreeMs) ? formatNextFreeTimeLabel(nextFreeMs, nowMs) : '',
+      remainingMs,
+      countdownText,
+      shortBadgeText,
+      ownTickets,
+      rentalTickets
+    };
   }
 
   function normalizeFolderName(folder) {
@@ -1252,8 +1404,13 @@
   return {
     STORAGE_KEY,
     TRACKER_STORAGE_KEY,
+    WAITFREE_OVERRIDES_KEY,
     loadTrackerStatus,
     saveTrackerStatus,
+    loadWaitfreeOverrides,
+    saveWaitfreeOverride,
+    clearWaitfreeOverride,
+    resolveWaitfreeState,
     fetchTrackerStatusOnly,
     MAX_BATCH_FILES,
     MAX_BATCH_BYTES,

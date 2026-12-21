@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.0';
+  const APP_VERSION = 'v1.5.1';
   const DEFAULT_STYLE = '台灣繁體中文小說文筆，語句自然流暢、符合台灣用語習慣，忠實保留韓文語氣、稱謂與敬語層次。';
 
   const DEFAULT_UI = {
@@ -721,6 +721,35 @@
     renderLibraryTab();
   }
 
+  function findMatchingTrackerNovel(libraryItem, trackerNovels) {
+    if (!libraryItem || !libraryItem.novel || !Array.isArray(trackerNovels) || !trackerNovels.length) {
+      return null;
+    }
+    const itemMedia = libraryItem.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+    const pool = trackerNovels.filter((tn) => (tn.mediaType === 'webtoon' ? 'webtoon' : 'novel') === itemMedia);
+    if (!pool.length) return null;
+
+    const itemId = String(libraryItem.novel.id || '').trim();
+    if (itemId) {
+      const byId = pool.find((tn) => String(tn.id || '').trim() === itemId);
+      if (byId) return byId;
+    }
+
+    const itemNames = new Set(
+      [libraryItem.novel.title, ...(Array.isArray(libraryItem.novel.aliases) ? libraryItem.novel.aliases : [])]
+        .map((s) => ReaderDB.normalizeTitle(s))
+        .filter(Boolean)
+    );
+    if (!itemNames.size) return null;
+
+    return (
+      pool.find((tn) => {
+        const tNames = [tn.title, tn.shortTitle, tn.koTitle].map((s) => ReaderDB.normalizeTitle(s)).filter(Boolean);
+        return tNames.some((name) => itemNames.has(name));
+      }) || null
+    );
+  }
+
   function renderLibraryTab() {
     if (!el.libraryGrid || !el.libraryFilters || !el.libraryStatsText) return;
 
@@ -864,6 +893,10 @@
       return;
     }
 
+    const trackerData = ReaderSync.loadTrackerStatus();
+    const trackerNovels = trackerData && Array.isArray(trackerData.novels) ? trackerData.novels : [];
+    const wfOverrides = ReaderSync.loadWaitfreeOverrides();
+
     list.forEach((item) => {
       const isWebtoon = item.mediaType === 'webtoon';
       const isActive = Boolean(activeNovel && item.novel.id === activeNovel.id);
@@ -871,6 +904,13 @@
       card.className = `library-card ${isActive ? 'is-active' : ''}`;
       card.setAttribute('role', 'button');
       card.setAttribute('tabindex', '0');
+
+      const matchedTracker = findMatchingTrackerNovel(item, trackerNovels);
+      const wf = matchedTracker ? ReaderSync.resolveWaitfreeState(matchedTracker, wfOverrides) : null;
+      const wfBadgeHtml =
+        wf && wf.supported && wf.shortBadgeText
+          ? `<span class="library-waitfree-badge ${wf.isReady ? 'is-ready' : ''}">${escapeHtml(wf.shortBadgeText)}</span>`
+          : '';
 
       const countLabel = `${item.chapterCount} 話`;
       let metaText = item.chapterCount ? `最新：${item.latestChapterTitle || ''}` : '尚無章節';
@@ -886,6 +926,7 @@
         <div class="library-cover">
           <span class="library-type-badge ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
           <span class="library-count-badge">${escapeHtml(countLabel)}</span>
+          ${wfBadgeHtml}
           ${buildCoverMarkup(item)}
         </div>
         <div class="library-card-body">
@@ -1796,7 +1837,8 @@ ${glossaryLines}`;
     }
   }
 
-  function matchesTrackerFilter(n, filter) {
+  function matchesTrackerFilter(n, filter, wfOverrides = null) {
+    if (filter === 'free') return Boolean(ReaderSync.resolveWaitfreeState(n, wfOverrides).isReady);
     if (filter === 'update') return Boolean(n.hasUpdate);
     if (filter === 'missing') return (n.missingCount || 0) > 0;
     if (filter === 'untranslated') return (n.untranslatedCount || 0) > 0;
@@ -1892,8 +1934,12 @@ ${glossaryLines}`;
 
     const s = data.summary || {};
     const allNovels = data.novels;
+    const wfOverrides = ReaderSync.loadWaitfreeOverrides();
+    const freeReadyCount = allNovels.filter((n) => ReaderSync.resolveWaitfreeState(n, wfOverrides).isReady).length;
+    const hasAnyWaitfree = allNovels.some((n) => ReaderSync.resolveWaitfreeState(n, wfOverrides).supported);
     const modeNote = data.webChecked ? '已核對線上最新' : '離線掃描模式';
-    el.trackerMetaText.textContent = `最後掃描：${data.generatedAtLabel || '未知'}（${modeNote}）`;
+    const cdpNote = data.cdpChecked ? '・已含個人等待免費倒數' : '';
+    el.trackerMetaText.textContent = `最後掃描：${data.generatedAtLabel || '未知'}（${modeNote}${cdpNote}）`;
 
     el.trackerSummary.classList.remove('hidden');
     el.trackerSummary.innerHTML = `
@@ -1901,6 +1947,14 @@ ${glossaryLines}`;
         <div class="tracker-stat-lbl">追蹤作品數</div>
         <div class="tracker-stat-val">${Number(s.novelCount || allNovels.length)}</div>
       </div>
+      ${
+        hasAnyWaitfree
+          ? `<div class="tracker-stat-card">
+              <div class="tracker-stat-lbl">可免費領取</div>
+              <div class="tracker-stat-val ${freeReadyCount ? 'is-ok' : ''}">${freeReadyCount}</div>
+            </div>`
+          : ''
+      }
       <div class="tracker-stat-card">
         <div class="tracker-stat-lbl">待補抓缺話</div>
         <div class="tracker-stat-val ${s.totalMissing ? 'is-danger' : ''}">${Number(s.totalMissing || 0)}</div>
@@ -1919,6 +1973,7 @@ ${glossaryLines}`;
       el.trackerFilters.classList.remove('hidden');
       const filterDefs = [
         { id: 'all', label: '全部', count: allNovels.length },
+        ...(hasAnyWaitfree ? [{ id: 'free', label: '可免費領取', count: freeReadyCount }] : []),
         { id: 'update', label: '有新話', count: allNovels.filter((n) => n.hasUpdate).length },
         { id: 'missing', label: '有缺話', count: allNovels.filter((n) => (n.missingCount || 0) > 0).length },
         { id: 'untranslated', label: '待翻譯', count: allNovels.filter((n) => (n.untranslatedCount || 0) > 0).length }
@@ -1941,7 +1996,7 @@ ${glossaryLines}`;
       });
     }
 
-    const filtered = allNovels.filter((n) => matchesTrackerFilter(n, trackerFilter));
+    const filtered = allNovels.filter((n) => matchesTrackerFilter(n, trackerFilter, wfOverrides));
     el.trackerNovelList.innerHTML = '';
 
     if (!filtered.length) {
@@ -2079,14 +2134,47 @@ ${glossaryLines}`;
       const footMeta = [`最近異動：${n.lastFileModified || '—'}`];
       if (remote.lastUpdated) footMeta.push(`線上更新：${remote.lastUpdated}`);
 
+      const wf = ReaderSync.resolveWaitfreeState(n, wfOverrides);
+      let waitfreeBarHtml = '';
+      if (wf.supported) {
+        const barCls = wf.isReady ? 'is-ready' : wf.hasTimer ? 'is-counting' : 'is-idle';
+        const chips = [];
+        if (wf.periodLabel) chips.push(`<span class="tracker-waitfree-chip">${escapeHtml(wf.periodLabel)}</span>`);
+        if (wf.ownTickets > 0) chips.push(`<span class="tracker-waitfree-chip">自有券 ${wf.ownTickets} 張</span>`);
+        if (wf.rentalTickets > 0) chips.push(`<span class="tracker-waitfree-chip">租借券 ${wf.rentalTickets} 張</span>`);
+        if (wf.isManualOverride) chips.push('<span class="tracker-waitfree-chip">手動</span>');
+        else if (wf.isCached) chips.push('<span class="tracker-waitfree-chip">快取</span>');
+
+        const mainTxt = wf.isReady
+          ? '🎁 <strong>可免費閱讀</strong>'
+          : wf.hasTimer
+            ? `⏳ <strong>${escapeHtml(wf.countdownText)}</strong>${wf.nextFreeTimeLabel ? `（預計 ${escapeHtml(wf.nextFreeTimeLabel)}）` : ''}`
+            : `等待免費（${escapeHtml(wf.periodLabel)}）· 點右側開始倒數`;
+
+        waitfreeBarHtml = `
+          <div class="tracker-waitfree-bar ${barCls}">
+            <div class="tracker-waitfree-main">
+              <span>${mainTxt}</span>
+              ${chips.join('')}
+            </div>
+            <div class="tracker-waitfree-actions">
+              <button class="btn btn-sm btn-secondary" type="button" data-reset-waitfree="${escapeHtml(n.id)}" data-period="${wf.periodMinutes || 1440}">剛用完免費券</button>
+              ${wf.isManualOverride ? `<button class="btn btn-sm btn-ghost" type="button" data-clear-waitfree="${escapeHtml(n.id)}">恢復雲端</button>` : ''}
+            </div>
+          </div>
+        `;
+      }
+
       card.innerHTML = `
         <div class="tracker-card-top">
           <div class="tracker-card-head">
-            <h3 class="tracker-card-title">${escapeHtml(n.title || '')}</h3>
+            <h3 class="tracker-card-title">${n.mediaType === 'webtoon' ? '<span class="media-pill is-webtoon" style="margin-right:6px;vertical-align:middle;">條漫</span>' : ''}${escapeHtml(n.title || '')}</h3>
             ${subParts.length ? `<div class="tracker-card-sub">${subParts.join(' · ')}</div>` : ''}
           </div>
           <div class="tracker-badges">${badgesHtml}</div>
         </div>
+
+        ${waitfreeBarHtml}
 
         <div class="tracker-metrics">
           <div class="tracker-metric">
@@ -2118,6 +2206,28 @@ ${glossaryLines}`;
           }
         </div>
       `;
+
+      card.querySelectorAll('[data-reset-waitfree]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nid = btn.dataset.resetWaitfree;
+          const period = Number(btn.dataset.period) || 1440;
+          ReaderSync.saveWaitfreeOverride(nid, period);
+          const lbl = period % 60 === 0 ? `${period / 60} 小時` : `${period} 分鐘`;
+          renderTrackerTab();
+          renderLibraryTab();
+          showToast(`已重設倒數（${lbl}後免費）`);
+        });
+      });
+
+      card.querySelectorAll('[data-clear-waitfree]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nid = btn.dataset.clearWaitfree;
+          ReaderSync.clearWaitfreeOverride(nid);
+          renderTrackerTab();
+          renderLibraryTab();
+          showToast('已恢復雲端倒數狀態');
+        });
+      });
 
       card.querySelectorAll('[data-copy-text]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -3182,6 +3292,13 @@ ${glossaryLines}`;
     await refreshLibraryOverview();
     switchTab('library');
     renderTrackerTab();
+
+    // Keep waitfree countdowns live every 30s while visible
+    setInterval(() => {
+      if (document.hidden) return;
+      if (currentTab === 'tracker') renderTrackerTab();
+      else if (currentTab === 'library') renderLibraryTab();
+    }, 30000);
   }
 
   init().catch((err) => {
