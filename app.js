@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.5';
+  const APP_VERSION = 'v1.5.6';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -464,13 +464,13 @@
     }
   }
 
-  function setImmersive(flag) {
+  function setImmersive(flag, { skipRecalc = false } = {}) {
     if (!isMobileViewport()) return;
     immersiveMode = flag;
     document.body.classList.toggle('immersive-active', immersiveMode);
     el.topbar.classList.toggle('immersive-hidden', immersiveMode);
     el.mobBottomBar.classList.toggle('immersive-hidden', immersiveMode);
-    if (isPagedMode()) {
+    if (!skipRecalc && isPagedMode()) {
       requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
     }
   }
@@ -516,7 +516,7 @@
     switchTab(targetTab, { historyAction: 'replace' });
   }
 
-  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false, historyAction = 'auto' } = {}) {
+  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false, historyAction = 'auto', immersive = null } = {}) {
     const allowed = new Set(['library', 'tracker', 'reader']);
     const prevTab = currentTab;
     const nextTab = allowed.has(tabName) ? tabName : 'library';
@@ -529,15 +529,19 @@
       closeImageLightbox();
       el.typoBackdrop?.classList.add('hidden');
     }
-    if (nextTab !== 'reader' || !preserveImmersive) {
-      setImmersive(false);
-    }
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === nextTab);
     });
     document.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `tab-${nextTab}`);
     });
+    if (nextTab !== 'reader') {
+      setImmersive(false, { skipRecalc: true });
+    } else if (immersive === true) {
+      setImmersive(Boolean(activeNovel && activeChapter && isMobileViewport()), { skipRecalc: skipPaginationRecalc });
+    } else if (!preserveImmersive) {
+      setImmersive(false, { skipRecalc: skipPaginationRecalc });
+    }
     if (historyAction !== 'none') {
       if (historyAction === 'replace') {
         syncHistoryState('replace', nextTab);
@@ -877,7 +881,8 @@
         el.libraryContinueWrap.querySelector('[data-open-novel]')?.addEventListener('click', async () => {
           await saveCurrentScrollNow();
           await loadNovelContext(continueItem.novel.id);
-          switchTab('reader');
+          switchTab('reader', { immersive: true, skipPaginationRecalc: true });
+          if (activeChapter) restoreScrollForChapter(activeChapter.key);
         });
       } else {
         el.libraryContinueWrap.classList.add('hidden');
@@ -976,7 +981,8 @@
       const openBook = async () => {
         await saveCurrentScrollNow();
         await loadNovelContext(item.novel.id);
-        switchTab('reader');
+        switchTab('reader', { immersive: true, skipPaginationRecalc: true });
+        if (activeChapter) restoreScrollForChapter(activeChapter.key);
       };
       card.addEventListener('click', openBook);
       card.addEventListener('keydown', (e) => {
@@ -1850,8 +1856,16 @@
     });
   }
 
+  function setSyncBanner(visible, text = '') {
+    if (!el.cloudSyncBanner) return;
+    el.cloudSyncBanner.classList.toggle('hidden', !visible);
+    if (text && el.cloudSyncBannerText) {
+      el.cloudSyncBannerText.textContent = text;
+    }
+  }
+
   async function syncTrackerOnlyAction() {
-    if (trackerSyncRunning) return;
+    if (trackerSyncRunning || cloudSyncRunning) return;
     const gasUrl = String(cloudSyncSettings.gasUrl || '').trim();
     const token = String(cloudSyncSettings.token || '').trim();
     if (!gasUrl || !token) {
@@ -1864,11 +1878,8 @@
 
     trackerSyncRunning = true;
     const btn = el.btnSyncTracker;
-    const ico = btn?.querySelector('.ui-ico');
-    const lbl = btn?.querySelector('span');
     if (btn) btn.disabled = true;
-    if (ico) ico.classList.add('is-spinning');
-    if (lbl) lbl.textContent = '同步中…';
+    setSyncBanner(true, '正在同步追更狀態…');
 
     try {
       await ReaderSync.fetchTrackerStatusOnly({ gasUrl, token });
@@ -1880,27 +1891,20 @@
     } finally {
       trackerSyncRunning = false;
       if (btn) btn.disabled = false;
-      if (ico) ico.classList.remove('is-spinning');
-      if (lbl) lbl.textContent = '同步追更狀態';
+      if (!cloudSyncRunning) setSyncBanner(false);
     }
   }
 
-  function setCloudSyncBusy(busy, label = '掃描雲端更新') {
+  function setCloudSyncBusy(busy, bannerText = '') {
     cloudSyncRunning = busy;
     if (el.btnCloudSync) {
       el.btnCloudSync.disabled = busy;
       el.btnCloudSync.classList.toggle('is-syncing', busy);
-      const ico = el.btnCloudSync.querySelector('.sync-ico');
-      const txt = el.btnCloudSync.querySelector('.topbar-sync-label');
-      if (ico) ico.classList.toggle('is-spinning', busy);
-      if (txt) txt.textContent = label;
     }
     if (el.btnForceCloudSync) {
       el.btnForceCloudSync.disabled = busy;
     }
-    if (el.cloudSyncBanner) {
-      el.cloudSyncBanner.classList.toggle('hidden', !busy);
-    }
+    setSyncBanner(busy, bannerText);
   }
 
   async function runCloudSyncAction({ force = false } = {}) {
@@ -1915,10 +1919,7 @@
       return;
     }
 
-    setCloudSyncBusy(true, force ? '強制重掃中…' : '掃描中…');
-    if (el.cloudSyncBannerText) {
-      el.cloudSyncBannerText.textContent = force ? '強制掃描雲端清單中…' : '掃描清單中…';
-    }
+    setCloudSyncBusy(true, force ? '強制掃描雲端清單中…' : '掃描清單中…');
 
     try {
       await saveCurrentScrollNow();
@@ -1934,10 +1935,6 @@
         onProgress: (prog) => {
           if (el.cloudSyncBannerText && prog?.message) {
             el.cloudSyncBannerText.textContent = prog.message;
-          }
-          const txt = el.btnCloudSync?.querySelector('.topbar-sync-label');
-          if (txt && prog?.total > 0) {
-            txt.textContent = `${prog.current}/${prog.total}`;
           }
         }
       });
@@ -1957,7 +1954,7 @@
     } catch (err) {
       showToast(`雲端同步失敗：${err.message}`, 4500);
     } finally {
-      setCloudSyncBusy(false, '掃描雲端更新');
+      setCloudSyncBusy(false);
     }
   }
 
@@ -2115,7 +2112,8 @@
           syncHistoryState('replace', target);
         }
       } else if (e.state?.kkpApp && e.state?.tab === 'reader' && activeNovel && activeChapter) {
-        switchTab('reader', { historyAction: 'none' });
+        switchTab('reader', { historyAction: 'none', immersive: true, skipPaginationRecalc: true });
+        if (activeChapter) restoreScrollForChapter(activeChapter.key);
       } else if (e.state?.kkpApp && (e.state?.tab === 'library' || e.state?.tab === 'tracker')) {
         switchTab(e.state.tab, { historyAction: 'none' });
       }
@@ -2840,8 +2838,9 @@
               crossed = false;
             }
             const progress = Math.min(1, pull / PTR_THRESHOLD);
+            indicator.style.top = `${el.topbar ? el.topbar.offsetHeight + 8 : 64}px`;
             setIndicator({
-              y: -40 + pull,
+              y: -36 + pull,
               opacity: Math.min(1, progress * 1.15),
               scale: 0.92 + progress * 0.08,
               rot: Math.round(pull * 4),
@@ -2865,16 +2864,9 @@
           setIndicator({ animate: true });
           return;
         }
+        // Hide the pull-down pill immediately so only the single #cloud-sync-banner shows progress
+        setIndicator({ animate: true });
         refreshing = true;
-        setIndicator({
-          y: 16,
-          opacity: 1,
-          scale: 1,
-          ready: false,
-          busy: true,
-          animate: true,
-          text: '正在更新…'
-        });
         try {
           const hasGas = Boolean(cloudSyncSettings.gasUrl && cloudSyncSettings.token);
           if (tabKey === 'tracker') {

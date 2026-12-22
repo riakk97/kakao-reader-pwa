@@ -471,7 +471,7 @@ body {
 
 .ptr-indicator {
   position: absolute;
-  top: calc(var(--safe-top) + 60px);
+  top: calc(var(--safe-top) + 64px);
   left: 50%;
   transform: translate3d(-50%, -48px, 0) scale(0.92);
   opacity: 0;
@@ -506,7 +506,7 @@ body {
 }
 
 .ptr-indicator.is-refreshing .ptr-ico {
-  animation: spin 0.9s linear infinite;
+  animation: kkp-spin 0.9s linear infinite;
 }
 
 /* Reader */
@@ -1712,9 +1712,24 @@ textarea {
   }
 
   .topbar-sync-btn {
+    width: 34px;
+    height: 34px;
     min-height: 34px;
-    padding: 5px 10px;
-    font-size: 12px;
+    padding: 0;
+    border-radius: 9999px;
+    justify-content: center;
+  }
+
+  .topbar-sync-label {
+    display: none;
+  }
+
+  #btn-sync-tracker {
+    display: none;
+  }
+
+  .ptr-indicator {
+    top: calc(var(--safe-top) + 108px);
   }
 
   .current-novel-meta h1 {
