@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.3';
+  const APP_VERSION = 'v1.5.4';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -471,8 +471,50 @@
     }
   }
 
-  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false } = {}) {
+  let pendingBackTarget = null;
+  let backFallbackTimer = null;
+
+  function syncHistoryState(mode, tabName) {
+    try {
+      const state = {
+        kkpApp: true,
+        tab: tabName,
+        novelId: tabName === 'reader' ? (activeNovel?.id || null) : null
+      };
+      const hash = `#${tabName}`;
+      if (mode === 'push') {
+        window.history.pushState(state, '', hash);
+      } else {
+        window.history.replaceState(state, '', hash);
+      }
+    } catch {
+      // Ignore history API errors in restricted contexts
+    }
+  }
+
+  function exitReaderTo(targetTab = 'library') {
+    saveCurrentScrollNow().catch(() => {});
+    if (isMobileViewport()) closeDrawer();
+    closeImageLightbox();
+    el.typoBackdrop?.classList.add('hidden');
+    if (currentTab === 'reader' && window.history.state?.kkpApp && window.history.state?.tab === 'reader') {
+      pendingBackTarget = targetTab;
+      clearTimeout(backFallbackTimer);
+      backFallbackTimer = setTimeout(() => {
+        if (!pendingBackTarget) return;
+        const fallback = pendingBackTarget;
+        pendingBackTarget = null;
+        switchTab(fallback, { historyAction: 'replace' });
+      }, 140);
+      window.history.back();
+      return;
+    }
+    switchTab(targetTab, { historyAction: 'replace' });
+  }
+
+  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false, historyAction = 'auto' } = {}) {
     const allowed = new Set(['library', 'tracker', 'reader']);
+    const prevTab = currentTab;
     const nextTab = allowed.has(tabName) ? tabName : 'library';
     currentTab = nextTab;
     document.body.classList.toggle('on-reader-tab', nextTab === 'reader');
@@ -480,6 +522,8 @@
       if (isMobileViewport()) closeDrawer();
       el.sidebar.classList.remove('open');
       el.drawerBackdrop.classList.add('hidden');
+      closeImageLightbox();
+      el.typoBackdrop?.classList.add('hidden');
     }
     if (nextTab !== 'reader' || !preserveImmersive) {
       setImmersive(false);
@@ -490,6 +534,21 @@
     document.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `tab-${nextTab}`);
     });
+    if (historyAction !== 'none') {
+      if (historyAction === 'replace') {
+        syncHistoryState('replace', nextTab);
+      } else if (historyAction === 'push') {
+        syncHistoryState('push', nextTab);
+      } else {
+        if (prevTab !== 'reader' && nextTab === 'reader') {
+          syncHistoryState('push', 'reader');
+        } else if (prevTab !== 'reader' && nextTab !== 'reader') {
+          syncHistoryState('replace', nextTab);
+        } else if (prevTab === 'reader' && nextTab !== 'reader') {
+          syncHistoryState('replace', nextTab);
+        }
+      }
+    }
     renderTopMeta();
     if (nextTab === 'library') {
       refreshLibraryOverview().catch(() => renderLibraryTab());
@@ -1086,7 +1145,7 @@
         el.inputImportLibrary.click();
       });
       el.readerContent.querySelector('#btn-empty-go-lib-dyn')?.addEventListener('click', () => {
-        switchTab('library');
+        exitReaderTo('library');
       });
       el.readerFooterNav.classList.add('hidden');
       el.mobPrevChapter.disabled = true;
@@ -1975,15 +2034,12 @@
     el.drawerBackdrop.addEventListener('click', closeDrawer);
     document.getElementById('mob-open-drawer').addEventListener('click', openDrawer);
 
-    el.btnReaderBackLibrary?.addEventListener('click', async () => {
-      await saveCurrentScrollNow();
-      switchTab('library');
+    el.btnReaderBackLibrary?.addEventListener('click', () => {
+      exitReaderTo('library');
     });
     el.btnTopbarSettings?.addEventListener('click', openSettingsModal);
-    el.btnSidebarGoLibrary?.addEventListener('click', async () => {
-      await saveCurrentScrollNow();
-      if (isMobileViewport()) closeDrawer();
-      switchTab('library');
+    el.btnSidebarGoLibrary?.addEventListener('click', () => {
+      exitReaderTo('library');
     });
     el.btnSidebarDeleteNovel?.addEventListener('click', async () => {
       if (!activeNovel) return;
@@ -1992,7 +2048,7 @@
       if (isMobileViewport()) closeDrawer();
       await loadNovelContext(null);
       await refreshLibraryOverview();
-      switchTab('library');
+      exitReaderTo('library');
       showToast('已刪除作品');
     });
     el.librarySearch?.addEventListener('input', renderLibraryTab);
@@ -2021,7 +2077,25 @@
       saveCurrentScrollNow().catch(() => {});
     });
 
+    window.addEventListener('popstate', (e) => {
+      clearTimeout(backFallbackTimer);
+      if (currentTab === 'reader') {
+        saveCurrentScrollNow().catch(() => {});
+        const target = pendingBackTarget || (e.state?.tab === 'tracker' ? 'tracker' : 'library');
+        pendingBackTarget = null;
+        switchTab(target, { historyAction: 'none' });
+        if (target !== 'library' && e.state?.tab !== target) {
+          syncHistoryState('replace', target);
+        }
+      } else if (e.state?.kkpApp && e.state?.tab === 'reader' && activeNovel && activeChapter) {
+        switchTab('reader', { historyAction: 'none' });
+      } else if (e.state?.kkpApp && (e.state?.tab === 'library' || e.state?.tab === 'tracker')) {
+        switchTab(e.state.tab, { historyAction: 'none' });
+      }
+    });
+
     // Paged Mode: Touch swipe, long-press Korean reveal, and tap zones (left 30% / center 40% / right 30%)
+    const EDGE_SWIPE_GUARD_PX = 28;
     const gesture = {
       active: false,
       startX: 0,
@@ -2045,6 +2119,7 @@
       (e) => {
         if (!isPagedMode() || e.touches.length !== 1) return;
         const t = e.touches[0];
+        if (t.clientX <= EDGE_SWIPE_GUARD_PX || t.clientX >= window.innerWidth - EDGE_SWIPE_GUARD_PX) return;
         gesture.active = true;
         gesture.startX = t.clientX;
         gesture.startY = t.clientY;
@@ -2127,6 +2202,72 @@
 
     el.readerViewport.addEventListener('touchend', finishSwipe, { passive: true });
     el.readerViewport.addEventListener('touchcancel', finishSwipe, { passive: true });
+
+    // Non-paged modes (Webtoon & Scroll): inner horizontal swipe-back to Library
+    const backSwipe = {
+      armed: false,
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastY: 0,
+      startTime: 0
+    };
+
+    el.readerViewport.addEventListener(
+      'touchstart',
+      (e) => {
+        backSwipe.armed = false;
+        if (currentTab !== 'reader' || isPagedMode() || e.touches.length !== 1) return;
+        if (el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) return;
+        if (el.sidebar && el.sidebar.classList.contains('open')) return;
+        if (el.typoBackdrop && !el.typoBackdrop.classList.contains('hidden')) return;
+        if ((window.visualViewport?.scale || 1) > 1.05) return;
+        const t = e.touches[0];
+        if (t.clientX <= EDGE_SWIPE_GUARD_PX || t.clientX >= window.innerWidth - EDGE_SWIPE_GUARD_PX) return;
+        backSwipe.armed = true;
+        backSwipe.startX = t.clientX;
+        backSwipe.startY = t.clientY;
+        backSwipe.lastX = t.clientX;
+        backSwipe.lastY = t.clientY;
+        backSwipe.startTime = Date.now();
+      },
+      { passive: true }
+    );
+
+    el.readerViewport.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!backSwipe.armed) return;
+        if (e.touches.length !== 1) {
+          backSwipe.armed = false;
+          return;
+        }
+        const t = e.touches[0];
+        backSwipe.lastX = t.clientX;
+        backSwipe.lastY = t.clientY;
+        if (Math.abs(t.clientY - backSwipe.startY) > 48) {
+          backSwipe.armed = false;
+        }
+      },
+      { passive: true }
+    );
+
+    const finishBackSwipe = () => {
+      if (!backSwipe.armed) return;
+      backSwipe.armed = false;
+      const elapsed = Date.now() - backSwipe.startTime;
+      const dx = backSwipe.lastX - backSwipe.startX;
+      const dy = backSwipe.lastY - backSwipe.startY;
+      if (elapsed <= 520 && Math.abs(dx) >= 88 && Math.abs(dy) <= 44 && Math.abs(dx) > Math.abs(dy) * 2.2) {
+        gesture.suppressClickUntil = Date.now() + 350;
+        exitReaderTo('library');
+      }
+    };
+
+    el.readerViewport.addEventListener('touchend', finishBackSwipe, { passive: true });
+    el.readerViewport.addEventListener('touchcancel', () => {
+      backSwipe.armed = false;
+    }, { passive: true });
 
     el.btnCloseLightbox?.addEventListener('click', closeImageLightbox);
     el.imageLightbox?.addEventListener('click', (e) => {
@@ -2615,7 +2756,8 @@
     bindEvents();
     await loadNovelContext(uiSettings.activeNovelId);
     await refreshLibraryOverview();
-    switchTab('library');
+    switchTab('library', { historyAction: 'none' });
+    syncHistoryState('replace', 'library');
     renderTrackerTab();
 
     // Keep waitfree countdowns live every 30s while visible
