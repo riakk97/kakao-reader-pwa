@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.4';
+  const APP_VERSION = 'v1.5.5';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -72,6 +72,10 @@
     topbar: document.getElementById('topbar'),
     activeNovelTitle: document.getElementById('active-novel-title'),
     activeChapterSubtitle: document.getElementById('active-chapter-subtitle'),
+    tabLibrary: document.getElementById('tab-library'),
+    tabTracker: document.getElementById('tab-tracker'),
+    ptrIndicator: document.getElementById('ptr-indicator'),
+    ptrLabel: document.getElementById('ptr-label'),
     tabReader: document.getElementById('tab-reader'),
     readerViewport: document.getElementById('reader-viewport'),
     readerPagerTrack: document.getElementById('reader-pager-track'),
@@ -930,7 +934,7 @@
       return;
     }
 
-    list.forEach((item) => {
+    const appendLibraryCard = (item) => {
       const isWebtoon = item.mediaType === 'webtoon';
       const isActive = Boolean(activeNovel && item.novel.id === activeNovel.id);
       const card = document.createElement('article');
@@ -983,7 +987,28 @@
       });
 
       el.libraryGrid.appendChild(card);
-    });
+    };
+
+    const appendSectionHeading = (label, count) => {
+      const h = document.createElement('div');
+      h.className = 'library-section-heading';
+      h.innerHTML = `<span>${escapeHtml(label)}</span><span class="library-section-count">${count} 部</span>`;
+      el.libraryGrid.appendChild(h);
+    };
+
+    if (libraryFilter === 'all') {
+      const novelItems = list.filter((it) => it.mediaType !== 'webtoon');
+      const webtoonItems = list.filter((it) => it.mediaType === 'webtoon');
+      if (novelItems.length > 0 && webtoonItems.length > 0) {
+        appendSectionHeading('小說', novelItems.length);
+        novelItems.forEach(appendLibraryCard);
+        appendSectionHeading('條漫', webtoonItems.length);
+        webtoonItems.forEach(appendLibraryCard);
+        return;
+      }
+    }
+
+    list.forEach(appendLibraryCard);
   }
 
   function renderSidebar() {
@@ -1848,6 +1873,7 @@
     try {
       await ReaderSync.fetchTrackerStatusOnly({ gasUrl, token });
       renderTrackerTab();
+      renderLibraryTab();
       showToast('已更新追更儀表板狀態');
     } catch (err) {
       showToast(`同步追更失敗：${err.message}`, 4500);
@@ -1916,6 +1942,7 @@
         }
       });
 
+      await ReaderDB.repairMixedMediaLibrary().catch(() => null);
       const targetNovelId = hadActiveNovel ? prevNovelId : result.primaryNovelId;
       const keepChapterKey = hadActiveNovel && targetNovelId === prevNovelId ? prevChapterKey : null;
       await loadNovelContext(targetNovelId, keepChapterKey);
@@ -2718,6 +2745,172 @@
       }
       window.location.reload();
     });
+
+    bindPullToRefresh();
+  }
+
+  function bindPullToRefresh() {
+    const indicator = el.ptrIndicator;
+    const labelEl = el.ptrLabel;
+    const icoEl = indicator?.querySelector('.ptr-ico');
+    if (!indicator || !labelEl) return;
+
+    const PTR_THRESHOLD = 56;
+    let refreshing = false;
+
+    const isAnyOverlayOpen = () =>
+      Boolean(
+        (el.sidebar && el.sidebar.classList.contains('open')) ||
+          (el.settingsModal && !el.settingsModal.classList.contains('hidden')) ||
+          (el.clearConfirmModal && !el.clearConfirmModal.classList.contains('hidden')) ||
+          (el.importSummaryModal && !el.importSummaryModal.classList.contains('hidden')) ||
+          (el.mergeNovelModal && !el.mergeNovelModal.classList.contains('hidden')) ||
+          (el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) ||
+          (el.typoBackdrop && !el.typoBackdrop.classList.contains('hidden'))
+      );
+
+    const setIndicator = ({ y = -48, opacity = 0, scale = 0.92, rot = 0, ready = false, busy = false, animate = false, text = '' } = {}) => {
+      indicator.classList.toggle('is-animating', animate);
+      indicator.classList.toggle('is-ready', ready);
+      indicator.classList.toggle('is-refreshing', busy);
+      indicator.style.transform = `translate3d(-50%, ${y}px, 0) scale(${scale})`;
+      indicator.style.opacity = String(opacity);
+      if (icoEl) {
+        icoEl.style.transform = busy ? '' : `rotate(${rot}deg)`;
+      }
+      if (text) labelEl.textContent = text;
+    };
+
+    const attachPanel = (panel, tabKey) => {
+      if (!panel) return;
+      let armed = false;
+      let startX = 0;
+      let startY = 0;
+      let pull = 0;
+      let crossed = false;
+
+      const idleLabel = tabKey === 'tracker' ? '下拉同步追更狀態' : '下拉刷新雲端更新';
+
+      panel.addEventListener(
+        'touchstart',
+        (e) => {
+          armed = false;
+          pull = 0;
+          crossed = false;
+          if (refreshing || cloudSyncRunning || trackerSyncRunning) return;
+          if (currentTab !== tabKey || panel.scrollTop > 0) return;
+          if (e.touches.length !== 1 || isAnyOverlayOpen()) return;
+          const tag = (e.target?.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+          armed = true;
+          startX = e.touches[0].clientX;
+          startY = e.touches[0].clientY;
+        },
+        { passive: true }
+      );
+
+      panel.addEventListener(
+        'touchmove',
+        (e) => {
+          if (!armed || refreshing) return;
+          if (e.touches.length !== 1 || panel.scrollTop > 0) {
+            armed = false;
+            setIndicator({ animate: true });
+            return;
+          }
+          const dx = e.touches[0].clientX - startX;
+          const dy = e.touches[0].clientY - startY;
+          if (dy <= 0 || Math.abs(dx) > dy * 0.9) {
+            if (pull > 0) {
+              pull = 0;
+              crossed = false;
+              setIndicator({ animate: true });
+            }
+            if (Math.abs(dx) > 12) armed = false;
+            return;
+          }
+          if (dy > 10) {
+            e.preventDefault();
+            pull = Math.min(88, dy * 0.48);
+            const isReady = pull >= PTR_THRESHOLD;
+            if (isReady && !crossed) {
+              crossed = true;
+              if (navigator.vibrate) navigator.vibrate(10);
+            } else if (!isReady && crossed) {
+              crossed = false;
+            }
+            const progress = Math.min(1, pull / PTR_THRESHOLD);
+            setIndicator({
+              y: -40 + pull,
+              opacity: Math.min(1, progress * 1.15),
+              scale: 0.92 + progress * 0.08,
+              rot: Math.round(pull * 4),
+              ready: isReady,
+              busy: false,
+              animate: false,
+              text: isReady ? '放開立即更新' : idleLabel
+            });
+          }
+        },
+        { passive: false }
+      );
+
+      const finish = async () => {
+        if (!armed) return;
+        armed = false;
+        const shouldRefresh = crossed && !refreshing;
+        pull = 0;
+        crossed = false;
+        if (!shouldRefresh) {
+          setIndicator({ animate: true });
+          return;
+        }
+        refreshing = true;
+        setIndicator({
+          y: 16,
+          opacity: 1,
+          scale: 1,
+          ready: false,
+          busy: true,
+          animate: true,
+          text: '正在更新…'
+        });
+        try {
+          const hasGas = Boolean(cloudSyncSettings.gasUrl && cloudSyncSettings.token);
+          if (tabKey === 'tracker') {
+            if (hasGas) {
+              await syncTrackerOnlyAction();
+            } else {
+              renderTrackerTab();
+              showToast('已重新整理追更狀態');
+            }
+          } else {
+            if (hasGas) {
+              await runCloudSyncAction({ force: false });
+            } else {
+              await ReaderDB.repairMixedMediaLibrary().catch(() => null);
+              await refreshLibraryOverview();
+              renderTrackerTab();
+              showToast('已重新整理書庫');
+            }
+          }
+        } finally {
+          refreshing = false;
+          setIndicator({ animate: true });
+        }
+      };
+
+      panel.addEventListener('touchend', finish, { passive: true });
+      panel.addEventListener('touchcancel', () => {
+        armed = false;
+        pull = 0;
+        crossed = false;
+        if (!refreshing) setIndicator({ animate: true });
+      }, { passive: true });
+    };
+
+    attachPanel(el.tabLibrary, 'library');
+    attachPanel(el.tabTracker, 'tracker');
   }
 
   function registerServiceWorker() {
@@ -2754,6 +2947,7 @@
 
     applySettingsToUI();
     bindEvents();
+    await ReaderDB.repairMixedMediaLibrary().catch(() => null);
     await loadNovelContext(uiSettings.activeNovelId);
     await refreshLibraryOverview();
     switchTab('library', { historyAction: 'none' });

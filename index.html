@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" />
-  <link rel="stylesheet" href="./styles.css?v=1.5.4" />
+  <link rel="stylesheet" href="./styles.css?v=1.5.5" />
 </head>
 <body data-theme="light">
   <div class="app-shell">
@@ -142,6 +142,11 @@
       <div id="cloud-sync-banner" class="sync-banner hidden" aria-live="polite">
         <svg class="ui-ico ui-ico-sm is-spinning" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
         <span id="cloud-sync-banner-text">掃描清單中…</span>
+      </div>
+
+      <div id="ptr-indicator" class="ptr-indicator" aria-hidden="true">
+        <svg class="ui-ico ui-ico-sm ptr-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        <span id="ptr-label">下拉刷新</span>
       </div>
 
       <!-- Tab 0: Library Shelf -->
@@ -611,8 +616,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./db.js?v=1.5.4"></script>
-  <script src="./sync.js?v=1.5.4"></script>
-  <script src="./app.js?v=1.5.4"></script>
+  <script src="./db.js?v=1.5.5"></script>
+  <script src="./sync.js?v=1.5.5"></script>
+  <script src="./app.js?v=1.5.5"></script>
 </body>
 </html>

@@ -34,6 +34,38 @@
       .toLowerCase();
   }
 
+  const WEBTOON_SUFFIX_RE = /(?:[（(]\s*條漫\s*[)）]|\s+條漫)\s*$/;
+
+  function hasWebtoonTitleSuffix(title) {
+    return WEBTOON_SUFFIX_RE.test(String(title || '').normalize('NFC').trim());
+  }
+
+  function stripWebtoonTitleSuffix(title) {
+    return String(title || '').normalize('NFC').replace(WEBTOON_SUFFIX_RE, '').trim();
+  }
+
+  function isWebtoonParagraphList(paragraphs) {
+    if (!Array.isArray(paragraphs)) return false;
+    const nonBlank = paragraphs.filter((p) => p && p.type !== 'blank');
+    if (nonBlank.length < 2) return false;
+    for (const blk of nonBlank) {
+      if (blk.type === 'image') {
+        const src = String(blk.src || '').trim();
+        if (!/^data:image\//i.test(src)) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isWebtoonChapterRecord(ch) {
+    if (!ch || typeof ch !== 'object') return false;
+    if (ch.mediaType === 'webtoon') return true;
+    if (Number.isInteger(ch.partCount) && ch.partCount > 1) return true;
+    return isWebtoonParagraphList(ch.paragraphs);
+  }
+
   function extractChapterNumber(title, id) {
     const t = String(title || '').normalize('NFC').trim();
     const patterns = [
@@ -159,7 +191,7 @@
       title = `第 ${idx + 1} 話`;
     }
 
-    const mediaType = ch.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+    const mediaType = ch.mediaType === 'webtoon' || isWebtoonParagraphList(paragraphs) ? 'webtoon' : 'novel';
     const partIndex = Number.isInteger(ch.partIndex) && ch.partIndex >= 0 ? ch.partIndex : null;
     const partCount = Number.isInteger(ch.partCount) && ch.partCount > 0 ? ch.partCount : null;
     const chapterNum = Number.isInteger(ch.chapterNum) ? ch.chapterNum : undefined;
@@ -489,9 +521,12 @@
         stats.matchedNovels++;
         targetNovelId = targetNovel.id;
         const resolvedMediaType = targetNovel.mediaType === 'webtoon' ? 'webtoon' : incomingMediaType;
+        const incomingTitleTrimmed = rawNovel.title ? String(rawNovel.title).trim() : '';
+        const blockWebtoonTitleForNovel =
+          resolvedMediaType === 'novel' && hasWebtoonTitleSuffix(incomingTitleTrimmed);
         const nextTitle =
-          rawNovel.preferTitle === true && rawNovel.title && String(rawNovel.title).trim()
-            ? String(rawNovel.title).trim()
+          rawNovel.preferTitle === true && incomingTitleTrimmed && !blockWebtoonTitleForNovel
+            ? incomingTitleTrimmed
             : targetNovel.title || rawTitle;
         const mergedAliases = collectAliases(
           [
@@ -1674,6 +1709,196 @@
     });
   }
 
+  async function repairMixedMediaLibrary() {
+    const db = await openDB();
+    const tx = db.transaction(
+      [STORES.NOVELS, STORES.CHAPTERS, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      'readwrite'
+    );
+    const novelStore = tx.objectStore(STORES.NOVELS);
+    const chapterStore = tx.objectStore(STORES.CHAPTERS);
+    const progressStore = tx.objectStore(STORES.PROGRESS);
+    const manifestStore = tx.objectStore(STORES.SYNC_MANIFEST);
+
+    const [novels, chapters, manifestRecords] = await Promise.all([
+      reqToPromise(novelStore.getAll()),
+      reqToPromise(chapterStore.getAll()),
+      reqToPromise(manifestStore.getAll())
+    ]);
+
+    const now = Date.now();
+    const chaptersByNovel = new Map();
+    const chapterByKey = new Map();
+    for (const ch of chapters || []) {
+      if (!ch || !ch.key) continue;
+      chapterByKey.set(ch.key, ch);
+      if (!ch.novelId) continue;
+      if (!chaptersByNovel.has(ch.novelId)) chaptersByNovel.set(ch.novelId, []);
+      chaptersByNovel.get(ch.novelId).push(ch);
+    }
+
+    const webtoonNovels = (novels || []).filter((n) => n && n.mediaType === 'webtoon');
+    const findCanonicalWebtoon = (baseTitle, excludeId) => {
+      const normBase = normalizeTitle(stripWebtoonTitleSuffix(baseTitle));
+      if (!normBase) return null;
+      return (
+        webtoonNovels.find((wn) => {
+          if (!wn || wn.id === excludeId) return false;
+          const wnBase = normalizeTitle(stripWebtoonTitleSuffix(wn.title));
+          if (wnBase && wnBase === normBase) return true;
+          const aliases = Array.isArray(wn.aliases) ? wn.aliases : [];
+          return aliases.some((a) => normalizeTitle(stripWebtoonTitleSuffix(a)) === normBase);
+        }) || null
+      );
+    };
+
+    const moveChapterToWebtoon = (ch, targetWebtoonId) => {
+      const mk = ch.mergeKey || buildChapterMergeKey(ch);
+      const newKey = `${targetWebtoonId}::${mk}`;
+      if (newKey !== ch.key) {
+        chapterStore.delete(ch.key);
+        chapterByKey.delete(ch.key);
+      }
+      const existing = chapterByKey.get(newKey);
+      const existingParasLen = Array.isArray(existing?.paragraphs) ? existing.paragraphs.length : 0;
+      const chParasLen = Array.isArray(ch.paragraphs) ? ch.paragraphs.length : 0;
+      const existingIsBetter =
+        existing &&
+        existing.key !== ch.key &&
+        (((existing.partCount || 0) > 1 && !(ch.partCount > 1)) ||
+          existingParasLen >= chParasLen);
+      if (existingIsBetter) {
+        return;
+      }
+      const movedCh = {
+        ...ch,
+        key: newKey,
+        novelId: targetWebtoonId,
+        mediaType: 'webtoon',
+        mergeKey: mk,
+        updatedAt: now
+      };
+      chapterStore.put(movedCh);
+      chapterByKey.set(newKey, movedCh);
+    };
+
+    let repairedCount = 0;
+    let clearedManifestCount = 0;
+
+    for (const novel of novels || []) {
+      if (!novel || !novel.id) continue;
+      const chList = chaptersByNovel.get(novel.id) || [];
+      const webtoonChs = chList.filter(isWebtoonChapterRecord);
+      const novelChs = chList.filter((ch) => !isWebtoonChapterRecord(ch));
+
+      if (webtoonChs.length > 0 && novelChs.length > 0) {
+        // Case A: Mixed novel + webtoon chapters inside the same work
+        const baseTitle = stripWebtoonTitleSuffix(novel.title) || novel.title;
+        const cleanAliases = (Array.isArray(novel.aliases) ? novel.aliases : []).filter(
+          (a) => !hasWebtoonTitleSuffix(a)
+        );
+        const cleanedNovel = {
+          ...novel,
+          title: baseTitle,
+          mediaType: 'novel',
+          aliases: collectAliases([cleanAliases], baseTitle),
+          updatedAt: now
+        };
+        if (!cleanedNovel.aliases.length) delete cleanedNovel.aliases;
+        novelStore.put(cleanedNovel);
+
+        let targetWebtoon = findCanonicalWebtoon(baseTitle, novel.id);
+        if (!targetWebtoon) {
+          const wtTitle = `${baseTitle}（條漫）`;
+          targetWebtoon = {
+            id: uid('webtoon'),
+            title: wtTitle,
+            mediaType: 'webtoon',
+            aliases: collectAliases([cleanAliases], wtTitle),
+            style: '',
+            summary: '',
+            createdAt: now,
+            updatedAt: now
+          };
+          if (!targetWebtoon.aliases.length) delete targetWebtoon.aliases;
+          novelStore.put(targetWebtoon);
+          webtoonNovels.push(targetWebtoon);
+        }
+
+        for (const wch of webtoonChs) {
+          moveChapterToWebtoon(wch, targetWebtoon.id);
+        }
+        repairedCount++;
+      } else if (webtoonChs.length > 0 && novelChs.length === 0 && novel.mediaType !== 'webtoon') {
+        // Case B: Pure webtoon chapters mislabeled as novel
+        const baseTitle = stripWebtoonTitleSuffix(novel.title) || novel.title;
+        const canonical = findCanonicalWebtoon(baseTitle, novel.id);
+        if (canonical) {
+          for (const wch of webtoonChs) {
+            moveChapterToWebtoon(wch, canonical.id);
+          }
+          novelStore.delete(novel.id);
+          progressStore.delete(novel.id);
+        } else {
+          const wtTitle = hasWebtoonTitleSuffix(novel.title) ? novel.title : `${baseTitle}（條漫）`;
+          const fixedNovel = {
+            ...novel,
+            title: wtTitle,
+            mediaType: 'webtoon',
+            updatedAt: now
+          };
+          novelStore.put(fixedNovel);
+          webtoonNovels.push(fixedNovel);
+          for (const wch of webtoonChs) {
+            if (wch.mediaType !== 'webtoon') {
+              const updatedCh = { ...wch, mediaType: 'webtoon', updatedAt: now };
+              chapterStore.put(updatedCh);
+              chapterByKey.set(updatedCh.key, updatedCh);
+            }
+          }
+        }
+        repairedCount++;
+      } else if (novelChs.length > 0 && webtoonChs.length === 0 && hasWebtoonTitleSuffix(novel.title)) {
+        // Case C: Pure novel misnamed with （條漫） suffix
+        const baseTitle = stripWebtoonTitleSuffix(novel.title) || novel.title;
+        const cleanAliases = (Array.isArray(novel.aliases) ? novel.aliases : []).filter(
+          (a) => !hasWebtoonTitleSuffix(a)
+        );
+        const cleanedNovel = {
+          ...novel,
+          title: baseTitle,
+          mediaType: 'novel',
+          aliases: collectAliases([cleanAliases], baseTitle),
+          updatedAt: now
+        };
+        if (!cleanedNovel.aliases.length) delete cleanedNovel.aliases;
+        novelStore.put(cleanedNovel);
+        repairedCount++;
+      } else if (novel.mediaType === 'webtoon') {
+        // Case D: Ensure every chapter inside a webtoon work carries mediaType: 'webtoon'
+        for (const ch of chList) {
+          if (ch.mediaType !== 'webtoon') {
+            const updatedCh = { ...ch, mediaType: 'webtoon', updatedAt: now };
+            chapterStore.put(updatedCh);
+            chapterByKey.set(updatedCh.key, updatedCh);
+          }
+        }
+      }
+    }
+
+    // Clear stale pre-v1.5.0 webtoon chunk manifest records so next cloud sync re-downloads them cleanly
+    for (const rec of manifestRecords || []) {
+      if (!rec || !rec.fileId) continue;
+      if (/_pwa_p\d+\.json$/i.test(String(rec.name || '')) && rec.mediaType !== 'webtoon') {
+        manifestStore.delete(rec.fileId);
+        clearedManifestCount++;
+      }
+    }
+
+    await txDone(tx);
+    return { repairedCount, clearedManifestCount };
+  }
+
   async function clearSyncManifest() {
     const db = await openDB();
     const tx = db.transaction(STORES.SYNC_MANIFEST, 'readwrite');
@@ -1733,6 +1958,7 @@
     buildChapterMergeKey,
     normalizeParagraphBlock,
     normalizeChapterInput,
+    isWebtoonParagraphList,
     chapterContentSignature,
     compareChapters,
     extractIncomingNovels,
@@ -1766,6 +1992,7 @@
     getSyncManifest,
     putSyncManifestBatch,
     clearSyncManifest,
+    repairMixedMediaLibrary,
     clearLocalLibrary,
     getStorageStatus
   };

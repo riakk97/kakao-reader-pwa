@@ -822,10 +822,12 @@
       }
 
       if (matched) {
+        const hasWebtoonSuffix = /(?:[（(]\s*條漫\s*[)）]|\s+條漫)\s*$/.test(explicitTitle);
         const shouldPromoteTitle =
           isFolderNovelPlaceholder(matched.id) &&
           explicitTitle.length > matched.title.length &&
-          isOrderedSubsequence(matched.title, explicitTitle);
+          isOrderedSubsequence(matched.title, explicitTitle) &&
+          !(incomingMediaType === 'novel' && hasWebtoonSuffix);
         return {
           payloadForMerge: payload,
           mergeOptions: {
@@ -1059,6 +1061,9 @@
       manifestById.set(String(rec.fileId), rec);
       const normFolder = normalizeFolderName(rec.folder);
       if (normFolder && rec.novelId && rec.status === 'synced') {
+        if (/_pwa_p\d+\.json$/i.test(String(rec.name || '')) && rec.mediaType !== 'webtoon') {
+          continue;
+        }
         const recMedia = rec.mediaType === 'webtoon' ? 'webtoon' : 'novel';
         folderToNovelId.set(`${recMedia}::${normFolder}`, rec.novelId);
       }

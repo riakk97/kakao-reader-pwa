@@ -464,6 +464,51 @@ body {
   display: block;
 }
 
+#tab-library,
+#tab-tracker {
+  overscroll-behavior-y: contain;
+}
+
+.ptr-indicator {
+  position: absolute;
+  top: calc(var(--safe-top) + 60px);
+  left: 50%;
+  transform: translate3d(-50%, -48px, 0) scale(0.92);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ptr-indicator.is-animating {
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.ptr-indicator.is-ready {
+  border-color: var(--primary-text);
+  color: var(--primary-text);
+}
+
+.ptr-indicator.is-refreshing {
+  border-color: var(--primary-text);
+  color: var(--primary-text);
+}
+
+.ptr-indicator.is-refreshing .ptr-ico {
+  animation: spin 0.9s linear infinite;
+}
+
 /* Reader */
 .reader-toolbar {
   padding: 8px 20px;
@@ -2608,6 +2653,32 @@ body.on-reader-tab .tabs {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 14px;
+}
+
+.library-section-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 2px -2px;
+  padding: 6px 2px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.library-section-heading:not(:first-child) {
+  margin-top: 14px;
+}
+
+.library-section-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 1px 8px;
+  border-radius: 9999px;
 }
 
 .library-empty-card {
