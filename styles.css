@@ -464,6 +464,43 @@ body {
   display: block;
 }
 
+@keyframes tab-slide-in-from-right {
+  from {
+    transform: translate3d(24px, 0, 0);
+    opacity: 0.72;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes tab-slide-in-from-left {
+  from {
+    transform: translate3d(-24px, 0, 0);
+    opacity: 0.72;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.tab-panel.slide-from-right {
+  animation: tab-slide-in-from-right 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tab-panel.slide-from-left {
+  animation: tab-slide-in-from-left 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-panel.slide-from-right,
+  .tab-panel.slide-from-left {
+    animation: none;
+  }
+}
+
 #tab-library,
 #tab-tracker {
   overscroll-behavior-y: contain;

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.7';
+  const APP_VERSION = 'v1.5.8';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -520,10 +520,32 @@
     switchTab(targetTab, { historyAction: 'replace' });
   }
 
-  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false, historyAction = 'auto', immersive = null } = {}) {
+  function isAnyOverlayOpen() {
+    return Boolean(
+      (el.sidebar && el.sidebar.classList.contains('open')) ||
+        (el.settingsModal && !el.settingsModal.classList.contains('hidden')) ||
+        (el.clearConfirmModal && !el.clearConfirmModal.classList.contains('hidden')) ||
+        (el.importSummaryModal && !el.importSummaryModal.classList.contains('hidden')) ||
+        (el.mergeNovelModal && !el.mergeNovelModal.classList.contains('hidden')) ||
+        (el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) ||
+        (el.typoBackdrop && !el.typoBackdrop.classList.contains('hidden'))
+    );
+  }
+
+  function clearTabSlideState() {
+    [el.tabLibrary, el.tabTracker].forEach((panel) => {
+      if (!panel) return;
+      panel.classList.remove('slide-from-left', 'slide-from-right');
+      panel.style.transform = '';
+      panel.style.transition = '';
+    });
+  }
+
+  function switchTab(tabName, { preserveImmersive = false, skipPaginationRecalc = false, historyAction = 'auto', immersive = null, slideFrom = null } = {}) {
     const allowed = new Set(['library', 'tracker', 'reader']);
     const prevTab = currentTab;
     const nextTab = allowed.has(tabName) ? tabName : 'library';
+    clearTabSlideState();
     currentTab = nextTab;
     document.body.classList.toggle('on-reader-tab', nextTab === 'reader');
     if (nextTab !== 'reader') {
@@ -539,6 +561,22 @@
     document.querySelectorAll('.tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === `tab-${nextTab}`);
     });
+    if ((slideFrom === 'left' || slideFrom === 'right') && (nextTab === 'library' || nextTab === 'tracker')) {
+      const targetPanel = nextTab === 'library' ? el.tabLibrary : el.tabTracker;
+      if (targetPanel) {
+        const cls = slideFrom === 'right' ? 'slide-from-right' : 'slide-from-left';
+        void targetPanel.offsetWidth;
+        targetPanel.classList.add(cls);
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          targetPanel.classList.remove(cls);
+        };
+        targetPanel.addEventListener('animationend', cleanup, { once: true });
+        setTimeout(cleanup, 280);
+      }
+    }
     if (nextTab !== 'reader') {
       setImmersive(false, { skipRecalc: true });
     } else if (immersive === true) {
@@ -2756,6 +2794,177 @@
     });
 
     bindPullToRefresh();
+    bindTabSwipeNavigation();
+  }
+
+  function bindTabSwipeNavigation() {
+    const EDGE_SWIPE_GUARD_PX = 28;
+    const MAX_PREVIEW_PX = 56;
+    let suppressTabClickUntil = 0;
+
+    const hasHorizontalScrollAncestor = (startEl, boundaryEl) => {
+      let node = startEl;
+      while (node && node !== boundaryEl && node !== document.body) {
+        if (node.scrollWidth > node.clientWidth + 2) {
+          const ox = window.getComputedStyle(node).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    const attachSwipe = (panel, tabKey) => {
+      if (!panel) return;
+      const swipe = {
+        armed: false,
+        locked: null,
+        startX: 0,
+        startY: 0,
+        lastX: 0,
+        lastY: 0,
+        startTime: 0
+      };
+
+      const resetPanelTransform = (animate = false) => {
+        if (animate && panel.style.transform) {
+          panel.style.transition = 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)';
+          panel.style.transform = '';
+          setTimeout(() => {
+            if (!panel.style.transform) panel.style.transition = '';
+          }, 200);
+        } else {
+          panel.style.transition = '';
+          panel.style.transform = '';
+        }
+      };
+
+      const canSwitchForDx = (dx) =>
+        (tabKey === 'library' && dx < 0) || (tabKey === 'tracker' && dx > 0);
+
+      panel.addEventListener(
+        'click',
+        (e) => {
+          if (Date.now() < suppressTabClickUntil) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        },
+        true
+      );
+
+      panel.addEventListener(
+        'touchstart',
+        (e) => {
+          swipe.armed = false;
+          swipe.locked = null;
+          if (currentTab !== tabKey || e.touches.length !== 1) return;
+          if (isAnyOverlayOpen()) return;
+          if ((window.visualViewport?.scale || 1) > 1.05) return;
+          const tag = (e.target?.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+          const t = e.touches[0];
+          if (t.clientX <= EDGE_SWIPE_GUARD_PX || t.clientX >= window.innerWidth - EDGE_SWIPE_GUARD_PX) return;
+          if (hasHorizontalScrollAncestor(e.target, panel)) return;
+
+          swipe.armed = true;
+          swipe.startX = t.clientX;
+          swipe.startY = t.clientY;
+          swipe.lastX = t.clientX;
+          swipe.lastY = t.clientY;
+          swipe.startTime = Date.now();
+        },
+        { passive: true }
+      );
+
+      panel.addEventListener(
+        'touchmove',
+        (e) => {
+          if (!swipe.armed) return;
+          if (e.touches.length !== 1 || currentTab !== tabKey || isAnyOverlayOpen()) {
+            swipe.armed = false;
+            resetPanelTransform(true);
+            return;
+          }
+          const t = e.touches[0];
+          const dx = t.clientX - swipe.startX;
+          const dy = t.clientY - swipe.startY;
+          swipe.lastX = t.clientX;
+          swipe.lastY = t.clientY;
+
+          if (swipe.locked === null) {
+            if (Math.abs(dy) > 12) {
+              swipe.locked = 'vertical';
+              swipe.armed = false;
+              return;
+            }
+            if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.35 && canSwitchForDx(dx)) {
+              swipe.locked = 'horizontal';
+              panel.style.transition = 'none';
+            }
+          }
+
+          if (swipe.locked === 'horizontal') {
+            if (!canSwitchForDx(dx)) {
+              resetPanelTransform(false);
+              return;
+            }
+            e.preventDefault();
+            const damped = Math.sign(dx) * Math.min(MAX_PREVIEW_PX, Math.abs(dx) * 0.35);
+            panel.style.transform = `translate3d(${damped}px, 0, 0)`;
+          }
+        },
+        { passive: false }
+      );
+
+      const finishSwipe = () => {
+        if (!swipe.armed) {
+          if (swipe.locked === 'horizontal') resetPanelTransform(true);
+          return;
+        }
+        const wasHorizontal = swipe.locked === 'horizontal';
+        swipe.armed = false;
+        swipe.locked = null;
+        const dx = swipe.lastX - swipe.startX;
+        const dy = swipe.lastY - swipe.startY;
+        const elapsed = Date.now() - swipe.startTime;
+
+        const validDir = canSwitchForDx(dx);
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+        const triggered =
+          validDir &&
+          ((absDx >= 64 && absDx > absDy * 1.35) ||
+            (absDx >= 34 && elapsed <= 260 && absDx > absDy * 1.8));
+
+        if (wasHorizontal || triggered) {
+          suppressTabClickUntil = Date.now() + 350;
+        }
+
+        if (triggered) {
+          panel.style.transition = '';
+          panel.style.transform = '';
+          if (navigator.vibrate) navigator.vibrate(8);
+          if (tabKey === 'library') {
+            switchTab('tracker', { slideFrom: 'right' });
+          } else {
+            switchTab('library', { slideFrom: 'left' });
+          }
+        } else {
+          resetPanelTransform(true);
+        }
+      };
+
+      panel.addEventListener('touchend', finishSwipe, { passive: true });
+      panel.addEventListener('touchcancel', () => {
+        swipe.armed = false;
+        swipe.locked = null;
+        resetPanelTransform(true);
+      }, { passive: true });
+    };
+
+    attachSwipe(el.tabLibrary, 'library');
+    attachSwipe(el.tabTracker, 'tracker');
   }
 
   function bindPullToRefresh() {
@@ -2766,17 +2975,6 @@
 
     const PTR_THRESHOLD = 56;
     let refreshing = false;
-
-    const isAnyOverlayOpen = () =>
-      Boolean(
-        (el.sidebar && el.sidebar.classList.contains('open')) ||
-          (el.settingsModal && !el.settingsModal.classList.contains('hidden')) ||
-          (el.clearConfirmModal && !el.clearConfirmModal.classList.contains('hidden')) ||
-          (el.importSummaryModal && !el.importSummaryModal.classList.contains('hidden')) ||
-          (el.mergeNovelModal && !el.mergeNovelModal.classList.contains('hidden')) ||
-          (el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) ||
-          (el.typoBackdrop && !el.typoBackdrop.classList.contains('hidden'))
-      );
 
     const setIndicator = ({ y = -48, opacity = 0, scale = 0.92, rot = 0, ready = false, busy = false, animate = false, text = '' } = {}) => {
       indicator.classList.toggle('is-animating', animate);
