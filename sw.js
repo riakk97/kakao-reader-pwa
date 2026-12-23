@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kkp-reader-shell-v1.5.8';
+const CACHE_NAME = 'kkp-reader-shell-v1.6.0';
 const FONT_CACHE_NAME = 'kkp-reader-fonts-v1';
 const PRECACHE_URLS = [
   './',
@@ -78,20 +78,25 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
-        try {
-          const res = await fetch(new Request(request, { cache: 'no-cache' }));
-          if (res && res.ok) {
-            await cache.put('./index.html', res.clone());
-            return res;
-          }
-        } catch {
-          // Offline or network error: fall back to cache
-        }
-        return (
+        const cached =
           (await cache.match('./index.html')) ||
-          (await cache.match('./')) ||
-          new Response('離線且尚無快取頁面', { status: 503 })
-        );
+          (await cache.match('./'));
+
+        const networkUpdate = fetch(new Request(request, { cache: 'no-cache' }))
+          .then(async (res) => {
+            if (res && res.ok) {
+              await cache.put('./index.html', res.clone());
+              return res;
+            }
+            return null;
+          })
+          .catch(() => null);
+
+        if (cached) {
+          event.waitUntil(networkUpdate);
+          return cached;
+        }
+        return (await networkUpdate) || new Response('離線且尚無快取頁面', { status: 503 });
       })
     );
     return;
@@ -99,16 +104,22 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      try {
-        const res = await fetch(new Request(request, { cache: 'no-cache' }));
-        if (res && res.ok && res.type === 'basic') {
-          await cache.put(request, res.clone());
-          return res;
-        }
-      } catch {
-        // Offline or network error: fall back to cache
+      const cached = await cache.match(request, { ignoreSearch: true });
+      const networkUpdate = fetch(new Request(request, { cache: 'no-cache' }))
+        .then(async (res) => {
+          if (res && res.ok && res.type === 'basic') {
+            await cache.put(request, res.clone());
+            return res;
+          }
+          return null;
+        })
+        .catch(() => null);
+
+      if (cached) {
+        event.waitUntil(networkUpdate);
+        return cached;
       }
-      return (await cache.match(request, { ignoreSearch: true })) || Response.error();
+      return (await networkUpdate) || Response.error();
     })
   );
 });

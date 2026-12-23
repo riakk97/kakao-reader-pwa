@@ -11,10 +11,15 @@
   const TRACKER_STORAGE_KEY = 'kkp_tracker_status_cache';
   const WAITFREE_OVERRIDES_KEY = 'kkp_waitfree_overrides_v1';
   const TRACKER_FILE_PATTERN = /kkp_tracker_status\.json$/i;
+  const PROGRESS_FILE_PATTERN = /kkp-(?:reader-)?progress/i;
   const IGNORED_FILENAME_PATTERN = /^(?:ocr_blocks|zh_blocks|manifest)\.json$/i;
   const MAX_BATCH_FILES = 15;
   const MAX_BATCH_BYTES = 4 * 1024 * 1024; // 4 MB
   const MAX_TRUNCATION_ROUNDS = 24;
+
+  let _trackerStatusCache = null;
+  let _trackerHydrated = false;
+  let _cloudCatalogCache = null;
 
   function loadConfig() {
     try {
@@ -48,28 +53,150 @@
     return clean;
   }
 
+  async function hydrateTrackerStatus(db = null) {
+    const store = db || ReaderDB;
+    if (store && typeof store.getSetting === 'function') {
+      try {
+        const saved = await store.getSetting('trackerStatus', null);
+        if (saved && saved.format === 'kkp-tracker-status-v1') {
+          _trackerStatusCache = saved;
+          _trackerHydrated = true;
+          try {
+            if (typeof localStorage !== 'undefined') localStorage.removeItem(TRACKER_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+          return saved;
+        }
+      } catch {
+        // Fall through to localStorage migration
+      }
+    }
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(TRACKER_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.format === 'kkp-tracker-status-v1') {
+            _trackerStatusCache = parsed;
+            if (store && typeof store.setSetting === 'function') {
+              await store.setSetting('trackerStatus', parsed);
+              localStorage.removeItem(TRACKER_STORAGE_KEY);
+            }
+            _trackerHydrated = true;
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      // Ignore parse/storage errors
+    }
+
+    _trackerHydrated = true;
+    return _trackerStatusCache;
+  }
+
   function loadTrackerStatus() {
+    if (_trackerStatusCache) return _trackerStatusCache;
+    if (_trackerHydrated) return null;
     try {
       if (typeof localStorage === 'undefined') return null;
       const raw = localStorage.getItem(TRACKER_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      return parsed && parsed.format === 'kkp-tracker-status-v1' ? parsed : null;
+      if (parsed && parsed.format === 'kkp-tracker-status-v1') {
+        _trackerStatusCache = parsed;
+        return parsed;
+      }
+      return null;
     } catch {
       return null;
     }
   }
 
-  function saveTrackerStatus(payload) {
+  function saveTrackerStatus(payload, db = null) {
     if (!payload || typeof payload !== 'object' || payload.format !== 'kkp-tracker-status-v1') return null;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(TRACKER_STORAGE_KEY, JSON.stringify(payload));
+    _trackerStatusCache = payload;
+    _trackerHydrated = true;
+    const store = db || ReaderDB;
+    if (store && typeof store.setSetting === 'function') {
+      Promise.resolve(store.setSetting('trackerStatus', payload)).catch(() => {});
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(TRACKER_STORAGE_KEY);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // Ignore storage quota errors
+    } else {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(TRACKER_STORAGE_KEY, JSON.stringify(payload));
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
     }
     return payload;
+  }
+
+  async function loadCloudCatalog(db = null) {
+    const store = db || ReaderDB;
+    if (_cloudCatalogCache) return _cloudCatalogCache;
+    if (store && typeof store.getSetting === 'function') {
+      try {
+        const saved = await store.getSetting('cloudCatalog', null);
+        if (saved && Array.isArray(saved.files)) {
+          _cloudCatalogCache = saved;
+          return saved;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { scannedAt: 0, files: [] };
+  }
+
+  async function saveCloudCatalog(catalog, db = null) {
+    const store = db || ReaderDB;
+    const clean = {
+      scannedAt: Number(catalog?.scannedAt) || Date.now(),
+      files: Array.isArray(catalog?.files)
+        ? catalog.files
+            .filter((f) => f && f.id)
+            .map((f) => ({
+              id: String(f.id),
+              name: String(f.name || '').normalize('NFC'),
+              folder: String(f.folder || '').normalize('NFC'),
+              size: Number(f.size) || 0,
+              modifiedTime: String(f.modifiedTime || '')
+            }))
+        : []
+    };
+    _cloudCatalogCache = clean;
+    if (store && typeof store.setSetting === 'function') {
+      await store.setSetting('cloudCatalog', clean);
+    }
+    return clean;
+  }
+
+  function isWebtoonFileMeta(fileMeta) {
+    if (!fileMeta || typeof fileMeta !== 'object') return false;
+    const baseName = String(fileMeta.name || '').normalize('NFC').trim().split(/[\\/]/).pop() || '';
+    if (/_pwa_p\d+\.json$/i.test(baseName)) return true;
+    const folder = String(fileMeta.folder || '').normalize('NFC').replace(/\\/g, '/');
+    return folder.includes('條漫') || /(?:^|\/)webtoon(?:s)?(?:\/|$)/i.test(folder);
+  }
+
+  function isNonNovelCloudFile(fileMeta) {
+    if (!fileMeta || !fileMeta.id) return true;
+    const baseName = String(fileMeta.name || '').normalize('NFC').trim().split(/[\\/]/).pop() || '';
+    if (!baseName) return true;
+    if (TRACKER_FILE_PATTERN.test(baseName)) return true;
+    if (IGNORED_FILENAME_PATTERN.test(baseName)) return true;
+    if (PROGRESS_FILE_PATTERN.test(baseName)) return true;
+    return false;
   }
 
   function loadWaitfreeOverrides() {
@@ -1407,16 +1534,684 @@
     if (!payload || payload.format !== 'kkp-tracker-status-v1') {
       throw new Error('追更狀態檔格式不符');
     }
-    saveTrackerStatus(payload);
+    saveTrackerStatus(payload, options.db || ReaderDB);
     return payload;
+  }
+
+  async function refreshCloudCatalog(options = {}) {
+    const gasUrl = String(options.gasUrl || '').trim();
+    const token = String(options.token || '').trim();
+    const force = Boolean(options.force);
+    const fetchImpl = options.fetchImpl;
+    const db = options.db || ReaderDB;
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+    if (!gasUrl) throw new Error('請先設定 GAS Web App 網址');
+    if (!token) throw new Error('請先設定存取密鑰（Token）');
+    if (!db) throw new Error('找不到資料庫模組');
+
+    onProgress({ phase: 'manifest', message: '正在刷新雲端書架清單…', current: 0, total: 0 });
+
+    const manifestRes = await gasPost(fetchImpl, gasUrl, { token, action: 'manifest' });
+    const remoteFiles = Array.isArray(manifestRes.files)
+      ? manifestRes.files
+      : Array.isArray(manifestRes.items)
+        ? manifestRes.items
+        : [];
+
+    const catalog = await saveCloudCatalog({ scannedAt: Date.now(), files: remoteFiles }, db);
+
+    let trackerUpdated = false;
+    const trackerCandidates = catalog.files
+      .filter((f) => f && f.id && TRACKER_FILE_PATTERN.test(String(f.name || '').normalize('NFC')))
+      .sort((a, b) => Date.parse(b.modifiedTime || '') - Date.parse(a.modifiedTime || ''));
+
+    if (trackerCandidates.length > 0) {
+      const target = trackerCandidates[0];
+      const existingRec = db.getSyncManifest ? await db.getSyncManifest(String(target.id)) : null;
+      const needFetchTracker =
+        force ||
+        !loadTrackerStatus() ||
+        !existingRec ||
+        existingRec.status !== 'synced' ||
+        isRemoteNewer(target.modifiedTime, existingRec.modifiedTime);
+
+      if (needFetchTracker) {
+        onProgress({ phase: 'tracker', message: '正在更新封面與追更狀態…', current: 0, total: 1 });
+        try {
+          const batchRes = await gasPost(fetchImpl, gasUrl, {
+            token,
+            action: 'batch',
+            ids: [String(target.id)]
+          });
+          const rawItems = Array.isArray(batchRes.items)
+            ? batchRes.items
+            : Array.isArray(batchRes.files)
+              ? batchRes.files
+              : [];
+          const item = rawItems.find((it) => it && String(it.id) === String(target.id)) || rawItems[0];
+          if (item) {
+            const rawBody = item.content !== undefined ? item.content : item.data !== undefined ? item.data : item;
+            const payload = parseJsonContent(rawBody);
+            if (payload && payload.format === 'kkp-tracker-status-v1') {
+              saveTrackerStatus(payload, db);
+              trackerUpdated = true;
+              if (db.putSyncManifestBatch) {
+                await db.putSyncManifestBatch([
+                  {
+                    fileId: String(target.id),
+                    name: String(item.name || target.name || '').normalize('NFC'),
+                    folder: normalizeFolderName(item.folder !== undefined ? item.folder : target.folder),
+                    size: Number(item.size !== undefined ? item.size : target.size) || 0,
+                    modifiedTime: String(item.modifiedTime || target.modifiedTime || ''),
+                    novelId: null,
+                    novelIds: [],
+                    payloadKind: 'tracker-status',
+                    status: 'synced',
+                    updatedAt: Date.now()
+                  }
+                ]);
+              }
+            }
+          }
+        } catch (err) {
+          if (err && err.isAuthError) throw err;
+          // Non-fatal: still keep the catalog refreshed
+        }
+      }
+    }
+
+    return {
+      totalRemote: catalog.files.length,
+      trackerUpdated,
+      catalog,
+      scannedAt: catalog.scannedAt
+    };
+  }
+
+  function matchTrackerNovelForFile(fileMeta, mediaType, trackerNovels) {
+    const pool = (Array.isArray(trackerNovels) ? trackerNovels : []).filter(
+      (tn) => tn && (tn.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mediaType
+    );
+    if (!pool.length) return null;
+
+    const rawName = String(fileMeta.name || '').normalize('NFC').trim().split(/[\\/]/).pop() || '';
+    const normName = ReaderDB.normalizeTitle(rawName.replace(/\.json$/i, ''));
+    const rawFolder = String(fileMeta.folder || '').normalize('NFC').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const leafFolder = normalizeFolderName(rawFolder);
+    const cleanFolder = cleanFolderForTitle(leafFolder);
+
+    for (const tn of pool) {
+      if (tn.preloadJson) {
+        const pn = ReaderDB.normalizeTitle(String(tn.preloadJson).replace(/\.json$/i, ''));
+        if (pn && pn === normName) return tn;
+      }
+      const folders = Array.isArray(tn.folders) ? tn.folders : [];
+      for (const f of folders) {
+        const nf = String(f || '').normalize('NFC').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        if (!nf) continue;
+        if (rawFolder && (rawFolder === nf || rawFolder.endsWith('/' + nf))) return tn;
+        const lf = normalizeFolderName(nf);
+        if (leafFolder && lf && leafFolder === lf) return tn;
+      }
+    }
+
+    const candidates = [cleanFolder, leafFolder, inferTitleFromFileName(rawName)].filter(Boolean);
+    const pseudoNovels = pool.map((tn) => ({
+      ...tn,
+      aliases: [tn.shortTitle, tn.koTitle, ...(Array.isArray(tn.folders) ? tn.folders.map(normalizeFolderName) : [])].filter(Boolean)
+    }));
+    for (const c of candidates) {
+      const hit = findBestNovelMatch(c, pseudoNovels);
+      if (hit) {
+        return pool.find((tn) => tn.id === hit.id) || null;
+      }
+    }
+    return null;
+  }
+
+  function countDistinctEpisodeHint(files) {
+    if (!Array.isArray(files) || !files.length) return 0;
+    const nums = new Set();
+    let unnumbered = 0;
+    for (const f of files) {
+      const base = String(f.name || '').normalize('NFC').replace(/\.json$/i, '').replace(/_pwa_p\d+$/i, '').trim();
+      if (/預載|preload|backup|library/i.test(base)) continue;
+      const n = ReaderDB.extractChapterNumber(base);
+      if (n !== null) nums.add(n);
+      else unnumbered++;
+    }
+    return nums.size + unnumbered;
+  }
+
+  function buildCloudBooks({ remoteFiles = [], localOverview = [], localManifest = [], trackerStatus = null } = {}) {
+    const manifestById = new Map();
+    const folderToLocalId = new Map();
+    for (const rec of Array.isArray(localManifest) ? localManifest : []) {
+      if (!rec || !rec.fileId) continue;
+      manifestById.set(String(rec.fileId), rec);
+      const normFolder = normalizeFolderName(rec.folder);
+      if (normFolder && rec.novelId && rec.status === 'synced') {
+        if (/_pwa_p\d+\.json$/i.test(String(rec.name || '')) && rec.mediaType !== 'webtoon') continue;
+        const m = rec.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+        folderToLocalId.set(`${m}::${normFolder}`, rec.novelId);
+      }
+    }
+
+    const trackerNovels = trackerStatus && Array.isArray(trackerStatus.novels) ? trackerStatus.novels : [];
+    const localItems = Array.isArray(localOverview) ? localOverview : [];
+    const localNovels = localItems.map((it) => it.novel).filter(Boolean);
+    const localById = new Map(localItems.map((it) => [it.novel.id, it]));
+
+    const bookMap = new Map();
+
+    const findMatchingLocalForTracker = (tn) => {
+      if (!tn) return null;
+      const mType = tn.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+      if (tn.id && localById.has(tn.id)) {
+        const hit = localById.get(tn.id);
+        if ((hit.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mType) return hit;
+      }
+      const scoped = localNovels.filter((n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mType);
+      const candidates = [tn.title, tn.shortTitle, tn.koTitle, ...(Array.isArray(tn.folders) ? tn.folders.map(normalizeFolderName) : [])].filter(Boolean);
+      for (const c of candidates) {
+        const matched = findBestNovelMatch(c, scoped);
+        if (matched && localById.has(matched.id)) return localById.get(matched.id);
+      }
+      return null;
+    };
+
+    const findMatchingTrackerForLocal = (item) => {
+      if (!item || !item.novel) return null;
+      const mType = item.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+      const pool = trackerNovels.filter((tn) => tn && (tn.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mType);
+      if (item.novel.id) {
+        const byId = pool.find((tn) => tn.id === item.novel.id);
+        if (byId) return byId;
+      }
+      const pseudo = pool.map((tn) => ({
+        ...tn,
+        aliases: [tn.shortTitle, tn.koTitle, ...(Array.isArray(tn.folders) ? tn.folders.map(normalizeFolderName) : [])].filter(Boolean)
+      }));
+      const names = getNovelNames(item.novel);
+      for (const nm of names) {
+        const hit = findBestNovelMatch(nm, pseudo);
+        if (hit) return pool.find((tn) => tn.id === hit.id) || null;
+      }
+      return null;
+    };
+
+    const ensureLocalBook = (item) => {
+      const key = `local::${item.novel.id}`;
+      if (!bookMap.has(key)) {
+        const tn = findMatchingTrackerForLocal(item);
+        const mediaType = item.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+        bookMap.set(key, {
+          bookKey: key,
+          novelId: item.novel.id,
+          isLocal: true,
+          isDownloaded: (item.chapterCount || 0) > 0,
+          isOffloaded: Boolean(item.novel.offloaded && (item.chapterCount || 0) === 0),
+          title: item.novel.title || tn?.title || '未命名作品',
+          aliases: Array.isArray(item.novel.aliases) ? item.novel.aliases : [],
+          mediaType,
+          cover: item.cover || tn?.cover || '',
+          localItem: item,
+          trackerNovel: tn,
+          cloudFiles: [],
+          pendingFiles: [],
+          cloudEpisodeHint: tn?.jsonCount || 0,
+          pendingEpisodeHint: 0,
+          totalPendingBytes: 0,
+          latestCloudModTime: ''
+        });
+      }
+      return bookMap.get(key);
+    };
+
+    // 1. Seed all local books
+    localItems.forEach((item) => {
+      ensureLocalBook(item);
+    });
+
+    const getOrCreateBookForTracker = (tn) => {
+      const matchedLocal = findMatchingLocalForTracker(tn);
+      if (matchedLocal) return ensureLocalBook(matchedLocal);
+      const mediaType = tn.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+      const key = `tracker::${tn.id || `${mediaType}::${ReaderDB.normalizeTitle(tn.title)}`}`;
+      if (!bookMap.has(key)) {
+        bookMap.set(key, {
+          bookKey: key,
+          novelId: tn.id || null,
+          isLocal: false,
+          isDownloaded: false,
+          isOffloaded: false,
+          title: tn.title || tn.shortTitle || tn.koTitle || '未命名作品',
+          aliases: [tn.shortTitle, tn.koTitle, ...(Array.isArray(tn.folders) ? tn.folders.map(normalizeFolderName) : [])].filter(Boolean),
+          mediaType,
+          cover: tn.cover || '',
+          localItem: null,
+          trackerNovel: tn,
+          cloudFiles: [],
+          pendingFiles: [],
+          cloudEpisodeHint: Number(tn.jsonCount || 0) || 0,
+          pendingEpisodeHint: 0,
+          totalPendingBytes: 0,
+          latestCloudModTime: ''
+        });
+      }
+      return bookMap.get(key);
+    };
+
+    // 2. Attach remote files to local / tracker / cloud-only books
+    for (const file of Array.isArray(remoteFiles) ? remoteFiles : []) {
+      if (isNonNovelCloudFile(file)) continue;
+      const fid = String(file.id);
+      const mediaType = isWebtoonFileMeta(file) ? 'webtoon' : 'novel';
+      const existingRec = manifestById.get(fid);
+      if (existingRec && existingRec.status === 'ignored') continue;
+
+      let book = null;
+      if (existingRec && existingRec.novelId && localById.has(existingRec.novelId)) {
+        const localItem = localById.get(existingRec.novelId);
+        if ((localItem.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mediaType) {
+          book = ensureLocalBook(localItem);
+        }
+      }
+
+      if (!book) {
+        const tn = matchTrackerNovelForFile(file, mediaType, trackerNovels);
+        if (tn) {
+          book = getOrCreateBookForTracker(tn);
+        }
+      }
+
+      if (!book) {
+        const leafFolder = normalizeFolderName(file.folder);
+        const mappedLocalId = leafFolder ? folderToLocalId.get(`${mediaType}::${leafFolder}`) : null;
+        if (mappedLocalId && localById.has(mappedLocalId)) {
+          book = ensureLocalBook(localById.get(mappedLocalId));
+        }
+      }
+
+      if (!book) {
+        const scopedNovels = localNovels.filter((n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mediaType);
+        const cleanTitle = cleanFolderForTitle(file.folder) || inferTitleFromFileName(file.name);
+        if (cleanTitle) {
+          const matchedLocal = findBestNovelMatch(cleanTitle, scopedNovels);
+          if (matchedLocal && localById.has(matchedLocal.id)) {
+            book = ensureLocalBook(localById.get(matchedLocal.id));
+          }
+        }
+      }
+
+      if (!book) {
+        const cleanTitle = cleanFolderForTitle(file.folder) || inferTitleFromFileName(file.name) || '雲端作品';
+        const leafFolder = normalizeFolderName(file.folder);
+        const normKey = ReaderDB.normalizeTitle(leafFolder || cleanTitle) || fid;
+        const key = `cloud::${mediaType}::${normKey}`;
+        if (!bookMap.has(key)) {
+          bookMap.set(key, {
+            bookKey: key,
+            novelId: null,
+            isLocal: false,
+            isDownloaded: false,
+            isOffloaded: false,
+            title: cleanTitle,
+            aliases: leafFolder && leafFolder !== cleanTitle ? [leafFolder] : [],
+            mediaType,
+            cover: '',
+            localItem: null,
+            trackerNovel: null,
+            cloudFiles: [],
+            pendingFiles: [],
+            cloudEpisodeHint: 0,
+            pendingEpisodeHint: 0,
+            totalPendingBytes: 0,
+            latestCloudModTime: ''
+          });
+        }
+        book = bookMap.get(key);
+      }
+
+      book.cloudFiles.push(file);
+      if (file.modifiedTime && (!book.latestCloudModTime || isRemoteNewer(file.modifiedTime, book.latestCloudModTime))) {
+        book.latestCloudModTime = String(file.modifiedTime);
+      }
+    }
+
+    // 3. Compute pending files & hints per book
+    for (const book of bookMap.values()) {
+      if (book.cloudFiles.length > 0) {
+        book.pendingFiles = diffManifest(book.cloudFiles, localManifest);
+        book.totalPendingBytes = book.pendingFiles.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+        const hintFromFiles = countDistinctEpisodeHint(book.cloudFiles);
+        if (!book.cloudEpisodeHint || hintFromFiles > book.cloudEpisodeHint) {
+          book.cloudEpisodeHint = Math.max(book.cloudEpisodeHint || 0, hintFromFiles);
+        }
+        book.pendingEpisodeHint = countDistinctEpisodeHint(book.pendingFiles);
+      }
+    }
+
+    return Array.from(bookMap.values());
+  }
+
+  async function downloadCloudBook(options = {}) {
+    const gasUrl = String(options.gasUrl || '').trim();
+    const token = String(options.token || '').trim();
+    const files = Array.isArray(options.files) ? options.files.filter((f) => f && f.id) : [];
+    const bookHint = options.bookHint || null;
+    const force = Boolean(options.force);
+    const fetchImpl = options.fetchImpl;
+    const db = options.db || ReaderDB;
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+    if (!gasUrl) throw new Error('請先設定 GAS Web App 網址');
+    if (!token) throw new Error('請先設定存取密鑰（Token）');
+    if (!db) throw new Error('找不到資料庫模組');
+
+    const [localManifest, initialNovels] = await Promise.all([db.listSyncManifest(), db.listNovels()]);
+    const manifestById = new Map();
+    const folderToNovelId = new Map();
+
+    for (const rec of localManifest) {
+      if (!rec || !rec.fileId) continue;
+      manifestById.set(String(rec.fileId), rec);
+      const normFolder = normalizeFolderName(rec.folder);
+      if (normFolder && rec.novelId && rec.status === 'synced') {
+        if (/_pwa_p\d+\.json$/i.test(String(rec.name || '')) && rec.mediaType !== 'webtoon') continue;
+        const recMedia = rec.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+        folderToNovelId.set(`${recMedia}::${normFolder}`, rec.novelId);
+      }
+    }
+
+    const pendingFiles = diffManifest(files, localManifest, { force });
+    if (!pendingFiles.length) {
+      return {
+        totalRemote: files.length,
+        pendingCount: 0,
+        fetchedCount: 0,
+        syncedCount: 0,
+        ignoredCount: 0,
+        failedCount: 0,
+        failedFiles: [],
+        addedChapters: 0,
+        updatedChapters: 0,
+        addedTerms: 0,
+        updatedTerms: 0,
+        primaryNovelId: bookHint?.novelId || initialNovels[0]?.id || null,
+        byNovel: {},
+        summaryText: '目前已是最新'
+      };
+    }
+
+    let currentNovels = initialNovels;
+    const queue = buildSyncBatches(pendingFiles, {
+      maxFiles: options.maxBatchFiles || MAX_BATCH_FILES,
+      maxBytes: options.maxBatchBytes || MAX_BATCH_BYTES
+    });
+
+    const totalPending = pendingFiles.length;
+    let processedCount = 0;
+    let fetchedCount = 0;
+    let syncedCount = 0;
+    let ignoredCount = 0;
+    let truncationRounds = 0;
+    const failedFileMap = new Map();
+    const byNovel = {};
+    let primaryNovelId = bookHint?.novelId && initialNovels.some((n) => n.id === bookHint.novelId) ? bookHint.novelId : null;
+
+    let addedChapters = 0;
+    let updatedChapters = 0;
+    let addedTerms = 0;
+    let updatedTerms = 0;
+
+    while (queue.length > 0) {
+      const batch = queue.shift();
+      const batchIds = batch.map((f) => String(f.id));
+      const metaById = new Map(batch.map((f) => [String(f.id), f]));
+
+      onProgress({
+        phase: 'downloading',
+        message: `下載 ${Math.min(processedCount + 1, totalPending)}/${totalPending}…`,
+        current: processedCount,
+        total: totalPending,
+        bookKey: bookHint?.bookKey || null
+      });
+
+      let batchRes;
+      try {
+        batchRes = await gasPost(fetchImpl, gasUrl, {
+          token,
+          action: 'batch',
+          ids: batchIds
+        });
+      } catch (err) {
+        if (err && err.isAuthError) throw err;
+        for (const f of batch) failedFileMap.set(String(f.id), f);
+        continue;
+      }
+
+      const rawItems = Array.isArray(batchRes.items)
+        ? batchRes.items
+        : Array.isArray(batchRes.files)
+          ? batchRes.files
+          : [];
+
+      const returnedIds = new Set();
+      for (const item of rawItems) {
+        if (!item || !item.id) continue;
+        const fid = String(item.id);
+        if (returnedIds.has(fid)) continue;
+        returnedIds.add(fid);
+        failedFileMap.delete(fid);
+
+        const meta = metaById.get(fid) || {};
+        const name = String(item.name || meta.name || '').normalize('NFC');
+        const folder = normalizeFolderName(item.folder !== undefined ? item.folder : meta.folder);
+        const size = Number(item.size !== undefined ? item.size : meta.size) || 0;
+        const modifiedTime = String(item.modifiedTime || meta.modifiedTime || '');
+
+        fetchedCount++;
+        processedCount++;
+
+        let payload;
+        try {
+          const rawBody = item.content !== undefined ? item.content : item.data !== undefined ? item.data : item;
+          payload = parseJsonContent(rawBody);
+        } catch {
+          const ignoredRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'ignored',
+            status: 'ignored',
+            updatedAt: Date.now()
+          };
+          await db.putSyncManifestBatch([ignoredRec]);
+          manifestById.set(fid, ignoredRec);
+          ignoredCount++;
+          continue;
+        }
+
+        const classification = classifyCloudPayload(payload);
+        if (classification.kind === 'tracker-status') {
+          saveTrackerStatus(payload, db);
+          continue;
+        }
+        if (classification.kind === 'ignored') {
+          const ignoredRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'ignored',
+            status: 'ignored',
+            updatedAt: Date.now()
+          };
+          await db.putSyncManifestBatch([ignoredRec]);
+          manifestById.set(fid, ignoredRec);
+          ignoredCount++;
+          continue;
+        }
+
+        const resolved = resolveTargetNovelForFile(
+          { id: fid, name, folder, size, modifiedTime },
+          payload,
+          classification.kind,
+          { novels: currentNovels, manifestById, folderToNovelId }
+        );
+
+        const mergeOptions = { ...(resolved.mergeOptions || {}) };
+        if (bookHint && classification.kind !== 'library') {
+          const fileMediaType =
+            classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' || bookHint.mediaType === 'webtoon'
+              ? 'webtoon'
+              : 'novel';
+          mergeOptions.mediaType = fileMediaType;
+          if (bookHint.cover && !mergeOptions.cover) {
+            mergeOptions.cover = bookHint.cover;
+          }
+          if (primaryNovelId && currentNovels.some((n) => n.id === primaryNovelId)) {
+            mergeOptions.activeNovelId = primaryNovelId;
+          } else if (bookHint.novelId) {
+            mergeOptions.activeNovelId = bookHint.novelId;
+          }
+          if (bookHint.title) {
+            mergeOptions.activeNovelTitle = bookHint.title;
+            mergeOptions.preferTitle = true;
+          }
+          if (Array.isArray(bookHint.aliases) && bookHint.aliases.length) {
+            mergeOptions.activeNovelAliases = Array.from(
+              new Set([...(Array.isArray(mergeOptions.activeNovelAliases) ? mergeOptions.activeNovelAliases : []), ...bookHint.aliases])
+            );
+          }
+        }
+
+        const stats = await db.mergeLibraryPayload(resolved.payloadForMerge, mergeOptions);
+        currentNovels = await db.listNovels();
+
+        const touchedIds = Array.isArray(stats.touchedNovelIds) && stats.touchedNovelIds.length
+          ? stats.touchedNovelIds
+          : stats.primaryNovelId
+            ? [stats.primaryNovelId]
+            : [];
+        const fileNovelId = stats.primaryNovelId || touchedIds[0] || null;
+        if (fileNovelId && !primaryNovelId) {
+          primaryNovelId = fileNovelId;
+        }
+        const fileMediaType =
+          classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+        if (folder && fileNovelId && classification.kind !== 'library') {
+          folderToNovelId.set(`${fileMediaType}::${folder}`, fileNovelId);
+        }
+
+        addedChapters += stats.addedChapters || 0;
+        updatedChapters += stats.updatedChapters || 0;
+        addedTerms += stats.addedTerms || 0;
+        updatedTerms += stats.updatedTerms || 0;
+
+        if (stats.byNovel) {
+          for (const [nid, info] of Object.entries(stats.byNovel)) {
+            if (!byNovel[nid]) {
+              byNovel[nid] = {
+                title: info.title || '',
+                addedChapters: 0,
+                updatedChapters: 0,
+                addedTerms: 0,
+                updatedTerms: 0
+              };
+            }
+            if (info.title) byNovel[nid].title = info.title;
+            byNovel[nid].addedChapters += info.addedChapters || 0;
+            byNovel[nid].updatedChapters += info.updatedChapters || 0;
+            byNovel[nid].addedTerms += info.addedTerms || 0;
+            byNovel[nid].updatedTerms += info.updatedTerms || 0;
+          }
+        }
+
+        const syncedRec = {
+          fileId: fid,
+          name,
+          folder,
+          size,
+          modifiedTime,
+          novelId: fileNovelId,
+          novelIds: touchedIds,
+          mediaType: fileMediaType,
+          payloadKind: classification.kind,
+          status: 'synced',
+          updatedAt: Date.now()
+        };
+        await db.putSyncManifestBatch([syncedRec]);
+        manifestById.set(fid, syncedRec);
+        syncedCount++;
+
+        onProgress({
+          phase: 'downloading',
+          message: `下載 ${processedCount}/${totalPending}…`,
+          current: processedCount,
+          total: totalPending,
+          bookKey: bookHint?.bookKey || null
+        });
+      }
+
+      const unreturned = batch.filter((f) => !returnedIds.has(String(f.id)));
+      if (unreturned.length > 0) {
+        if (returnedIds.size > 0 && truncationRounds < MAX_TRUNCATION_ROUNDS) {
+          truncationRounds++;
+          const retryBatches = buildSyncBatches(unreturned, {
+            maxFiles: options.maxBatchFiles || MAX_BATCH_FILES,
+            maxBytes: options.maxBatchBytes || MAX_BATCH_BYTES
+          });
+          queue.unshift(...retryBatches);
+        } else {
+          for (const f of unreturned) failedFileMap.set(String(f.id), f);
+        }
+      }
+    }
+
+    const failedFiles = Array.from(failedFileMap.values());
+    const result = {
+      totalRemote: files.length,
+      pendingCount: totalPending,
+      fetchedCount,
+      syncedCount,
+      ignoredCount,
+      failedCount: failedFiles.length,
+      failedFiles,
+      addedChapters,
+      updatedChapters,
+      addedTerms,
+      updatedTerms,
+      primaryNovelId: primaryNovelId || currentNovels[0]?.id || null,
+      byNovel
+    };
+    result.summaryText = formatSyncSummary(result);
+    return result;
   }
 
   return {
     STORAGE_KEY,
     TRACKER_STORAGE_KEY,
     WAITFREE_OVERRIDES_KEY,
+    hydrateTrackerStatus,
     loadTrackerStatus,
     saveTrackerStatus,
+    loadCloudCatalog,
+    saveCloudCatalog,
+    isWebtoonFileMeta,
+    isNonNovelCloudFile,
+    refreshCloudCatalog,
+    buildCloudBooks,
+    downloadCloudBook,
     loadWaitfreeOverrides,
     saveWaitfreeOverride,
     clearWaitfreeOverride,

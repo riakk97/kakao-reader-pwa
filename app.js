@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.8';
+  const APP_VERSION = 'v1.6.0';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -10,10 +10,11 @@
     fontSize: 18,
     lineHeight: 1.95,
     padX: 18,
-    readingMode: 'tap',
+    readingMode: 'zh-only',
     readingLayout: 'paged',
     sortDesc: false,
-    activeNovelId: null
+    activeNovelId: null,
+    _v160ZhDefaultApplied: true
   };
 
   let novels = [];
@@ -29,6 +30,10 @@
   let trackerFilter = 'all';
 
   let libraryOverview = [];
+  let localManifestCache = [];
+  let cloudCatalog = { scannedAt: 0, files: [] };
+  let downloadingBookKeys = new Set();
+  let downloadingProgress = new Map();
   let libraryFilter = 'all';
   let librarySort = 'recent';
   let currentTab = 'library';
@@ -61,6 +66,7 @@
     btnLibraryImport: document.getElementById('btn-library-import'),
     btnReaderBackLibrary: document.getElementById('btn-reader-back-library'),
     btnTopbarSettings: document.getElementById('btn-topbar-settings'),
+    btnSidebarOffloadNovel: document.getElementById('btn-sidebar-offload-novel'),
     btnSidebarDeleteNovel: document.getElementById('btn-sidebar-delete-novel'),
     typoWebtoonNote: document.getElementById('typo-webtoon-note'),
     chapterList: document.getElementById('chapter-list'),
@@ -80,12 +86,24 @@
     readerViewport: document.getElementById('reader-viewport'),
     readerPagerTrack: document.getElementById('reader-pager-track'),
     readerContent: document.getElementById('reader-content'),
+    readerPageScrubber: document.getElementById('reader-page-scrubber'),
+    readerPageRange: document.getElementById('reader-page-range'),
+    readerScrubberLabel: document.getElementById('reader-scrubber-label'),
+    readerScrubberPct: document.getElementById('reader-scrubber-pct'),
     readerPageStatus: document.getElementById('reader-page-status'),
     readerFooterNav: document.getElementById('reader-footer-nav'),
     btnLayoutPaged: document.getElementById('btn-layout-paged'),
     btnLayoutScroll: document.getElementById('btn-layout-scroll'),
     btnFontSans: document.getElementById('btn-font-sans'),
     btnFontSerif: document.getElementById('btn-font-serif'),
+    btnThemeAuto: document.getElementById('btn-theme-auto'),
+    btnThemeLight: document.getElementById('btn-theme-light'),
+    btnThemeSepia: document.getElementById('btn-theme-sepia'),
+    btnThemeDark: document.getElementById('btn-theme-dark'),
+    notePopoverBackdrop: document.getElementById('note-popover-backdrop'),
+    notePopoverTitle: document.getElementById('note-popover-title'),
+    notePopoverText: document.getElementById('note-popover-text'),
+    btnCloseNotePopover: document.getElementById('btn-close-note-popover'),
     readerProgress: document.getElementById('reader-progress'),
     btnPrevChapter: document.getElementById('btn-prev-chapter'),
     btnNextChapter: document.getElementById('btn-next-chapter'),
@@ -223,16 +241,52 @@
     if (el.lightboxImg) el.lightboxImg.src = '';
   }
 
-  // Safely render whitelisted inline formatting tags (<alert>, <red>, <i>, <b>, <s>) & newlines
+  function openNotePopover(term, text) {
+    if (!el.notePopoverBackdrop || !el.notePopoverText) return;
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return;
+    const cleanTerm = String(term || '').trim();
+    if (el.notePopoverTitle) {
+      el.notePopoverTitle.textContent = cleanTerm ? `翻譯註解 · ${cleanTerm}` : '翻譯註解';
+    }
+    el.notePopoverText.textContent = cleanText;
+    el.notePopoverBackdrop.classList.remove('hidden');
+  }
+
+  function closeNotePopover() {
+    el.notePopoverBackdrop?.classList.add('hidden');
+  }
+
+  // Safely render whitelisted inline formatting tags (<alert>, <red>, <i>, <b>, <s>, <note>) & newlines
   function renderRichText(str) {
     let safe = escapeHtml(str || '');
+    const notePlaceholders = [];
+    const stashNote = (termHtml, noteText) => {
+      const cleanTermAttr = String(termHtml || '')
+        .replace(/&lt;\/?(?:alert|red|i|b|s)&gt;/gi, '')
+        .replace(/\r?\n/g, ' ')
+        .trim();
+      const cleanNoteAttr = String(noteText || '').replace(/\r?\n/g, '&#10;');
+      const idx = notePlaceholders.length;
+      notePlaceholders.push(
+        `<button class="rt-note-btn" type="button" data-note-term="${cleanTermAttr}" data-note-text="${cleanNoteAttr}" aria-label="查看翻譯註解">註</button>`
+      );
+      return `${termHtml}\uE000RT_NOTE_${idx}\uE001`;
+    };
     safe = safe
+      .replace(/&lt;note\s+text=&quot;([\s\S]*?)&quot;&gt;([\s\S]*?)&lt;\/note&gt;/gi, (_, noteText, term) =>
+        stashNote(term, noteText)
+      )
+      .replace(/&lt;note&gt;([\s\S]*?)&lt;\/note&gt;/gi, (_, noteText) => stashNote('', noteText))
       .replace(/&lt;alert&gt;([\s\S]*?)&lt;\/alert&gt;/gi, '<span class="rt-alert">$1</span>')
       .replace(/&lt;red&gt;([\s\S]*?)&lt;\/red&gt;/gi, '<span class="rt-red">$1</span>')
       .replace(/&lt;i&gt;([\s\S]*?)&lt;\/i&gt;/gi, '<em>$1</em>')
       .replace(/&lt;b&gt;([\s\S]*?)&lt;\/b&gt;/gi, '<strong>$1</strong>')
       .replace(/&lt;s&gt;([\s\S]*?)&lt;\/s&gt;/gi, '<s>$1</s>')
       .replace(/\n/g, '<br>');
+    if (notePlaceholders.length) {
+      safe = safe.replace(/\uE000RT_NOTE_(\d+)\uE001/g, (_, i) => notePlaceholders[Number(i)] || '');
+    }
     return safe;
   }
 
@@ -249,12 +303,37 @@
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  function resolveEffectiveTheme(themePref) {
+    const pref = themePref || 'light';
+    if (pref === 'auto') {
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    if (pref === 'sepia' || pref === 'dark' || pref === 'light') return pref;
+    return 'light';
+  }
+
   function applySettingsToUI() {
-    document.body.dataset.theme = uiSettings.theme;
-    el.btnThemeToggle.innerHTML = uiSettings.theme === 'dark' ? iconSvg('sun') : iconSvg('moon');
+    const themePref = uiSettings.theme || 'light';
+    const effectiveTheme = resolveEffectiveTheme(themePref);
+    document.body.dataset.theme = effectiveTheme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        effectiveTheme === 'dark' ? '#131314' : effectiveTheme === 'sepia' ? '#EFE5CE' : '#F8FAFD'
+      );
+    }
+    el.btnThemeAuto?.classList.toggle('active', themePref === 'auto');
+    el.btnThemeLight?.classList.toggle('active', themePref === 'light');
+    el.btnThemeSepia?.classList.toggle('active', themePref === 'sepia');
+    el.btnThemeDark?.classList.toggle('active', themePref === 'dark');
+
+    el.btnThemeToggle.innerHTML = effectiveTheme === 'dark' ? iconSvg('sun') : iconSvg('moon');
+    const themeLabel =
+      effectiveTheme === 'sepia' ? '暖紙 → 深色' : effectiveTheme === 'dark' ? '深色 → 淺白' : '淺白 → 暖紙';
     const sheetThemeBtn = document.getElementById('sheet-theme-toggle');
     if (sheetThemeBtn) {
-      sheetThemeBtn.innerHTML = `${iconSvg(uiSettings.theme === 'dark' ? 'sun' : 'moon', 'ui-ico-sm')}<span>切換深淺色</span>`;
+      sheetThemeBtn.innerHTML = `${iconSvg(effectiveTheme === 'dark' ? 'sun' : 'moon', 'ui-ico-sm')}<span>${themeLabel}</span>`;
     }
     const rootStyle = document.documentElement.style;
     const fontKey = uiSettings.fontFamily === 'serif' ? 'serif' : 'sans';
@@ -346,6 +425,7 @@
     el.tabReader.classList.toggle('webtoon-mode', webtoon);
     el.tabReader.classList.toggle('paged-mode', paged);
     el.readerPageStatus.classList.toggle('hidden', !paged);
+    el.readerPageScrubber?.classList.toggle('hidden', !paged || pageState.totalPages <= 1);
     if (el.btnLayoutPaged) el.btnLayoutPaged.classList.toggle('active', uiSettings.readingLayout !== 'scroll');
     if (el.btnLayoutScroll) el.btnLayoutScroll.classList.toggle('active', uiSettings.readingLayout === 'scroll');
 
@@ -363,8 +443,22 @@
     if (!isPagedMode()) return;
     const chIdx = chaptersMeta.findIndex((c) => c.key === activeChapter?.key);
     const chPart = chIdx >= 0 ? `第 ${chIdx + 1} / ${chaptersMeta.length} 話` : '';
-    const pgPart = `第 ${pageState.currentPage + 1} / ${pageState.totalPages} 頁`;
+    const cur = pageState.currentPage + 1;
+    const tot = Math.max(1, pageState.totalPages);
+    const pgPart = `第 ${cur} / ${tot} 頁`;
     el.readerPageStatus.textContent = chPart ? `${chPart} · ${pgPart}` : pgPart;
+
+    if (el.readerPageScrubber && el.readerPageRange) {
+      el.readerPageScrubber.classList.toggle('hidden', tot <= 1);
+      el.readerPageRange.min = '1';
+      el.readerPageRange.max = String(tot);
+      el.readerPageRange.value = String(cur);
+      if (el.readerScrubberLabel) el.readerScrubberLabel.textContent = `${cur} / ${tot}`;
+      if (el.readerScrubberPct) {
+        const pct = tot > 1 ? Math.round(((cur - 1) / (tot - 1)) * 100) : 100;
+        el.readerScrubberPct.textContent = `${pct}%`;
+      }
+    }
   }
 
   function goToPage(pageIdx, { animate = true, save = true } = {}) {
@@ -528,6 +622,7 @@
         (el.importSummaryModal && !el.importSummaryModal.classList.contains('hidden')) ||
         (el.mergeNovelModal && !el.mergeNovelModal.classList.contains('hidden')) ||
         (el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) ||
+        (el.notePopoverBackdrop && !el.notePopoverBackdrop.classList.contains('hidden')) ||
         (el.typoBackdrop && !el.typoBackdrop.classList.contains('hidden'))
     );
   }
@@ -673,7 +768,7 @@
 
   async function loadNovelContext(novelId, preferredChapterKey = null) {
     novels = await ReaderDB.listNovels();
-    activeNovel = novels.find((n) => n.id === novelId) || novels[0] || null;
+    activeNovel = novels.find((n) => n.id === novelId) || novels.find((n) => !n.offloaded) || novels[0] || null;
 
     if (!activeNovel) {
       chaptersMeta = [];
@@ -786,11 +881,60 @@
 
   async function refreshLibraryOverview() {
     try {
-      libraryOverview = await ReaderDB.getLibraryOverview();
+      const [overview, manifest] = await Promise.all([
+        ReaderDB.getLibraryOverview(),
+        ReaderDB.listSyncManifest()
+      ]);
+      libraryOverview = overview;
+      localManifestCache = manifest;
     } catch {
       libraryOverview = [];
+      localManifestCache = [];
     }
     renderLibraryTab();
+  }
+
+  function getUnifiedBooks() {
+    const trackerData = ReaderSync.loadTrackerStatus();
+    return ReaderSync.buildCloudBooks({
+      remoteFiles: cloudCatalog?.files || [],
+      localOverview: Array.isArray(libraryOverview) ? libraryOverview : [],
+      localManifest: Array.isArray(localManifestCache) ? localManifestCache : [],
+      trackerStatus: trackerData
+    });
+  }
+
+  function refreshWaitfreeCountdownsInPlace() {
+    const trackerData = ReaderSync.loadTrackerStatus();
+    const trackerNovels = trackerData && Array.isArray(trackerData.novels) ? trackerData.novels : [];
+    if (!trackerNovels.length) return;
+    const byId = new Map(trackerNovels.map((n) => [String(n.id), n]));
+    const wfOverrides = ReaderSync.loadWaitfreeOverrides();
+
+    document.querySelectorAll('[data-wf-novel-id]').forEach((node) => {
+      const nid = node.getAttribute('data-wf-novel-id');
+      const tn = byId.get(nid);
+      if (!tn) return;
+      const wf = ReaderSync.resolveWaitfreeState(tn, wfOverrides);
+      if (!wf.supported) return;
+
+      if (node.dataset.wfRole === 'badge') {
+        node.textContent = wf.shortBadgeText || '';
+        node.classList.toggle('is-ready', Boolean(wf.isReady));
+        node.classList.toggle('hidden', !wf.shortBadgeText);
+      } else if (node.dataset.wfRole === 'bar') {
+        node.classList.remove('is-ready', 'is-counting', 'is-idle');
+        node.classList.add(wf.isReady ? 'is-ready' : wf.hasTimer ? 'is-counting' : 'is-idle');
+        const txtEl = node.querySelector('[data-wf-role="text"]');
+        if (txtEl) {
+          txtEl.innerHTML = wf.isReady
+            ? '🎁 <strong>可免費閱讀</strong>'
+            : wf.hasTimer
+              ? `⏳ <strong>${escapeHtml(wf.countdownText)}</strong>${wf.nextFreeTimeLabel ? `（預計 ${escapeHtml(wf.nextFreeTimeLabel)}）` : ''}`
+              : `等待免費（${escapeHtml(wf.periodLabel)}）· 點右側開始倒數`;
+        }
+      }
+    });
   }
 
   function findMatchingTrackerNovel(libraryItem, trackerNovels) {
@@ -835,28 +979,38 @@
   function renderLibraryTab() {
     if (!el.libraryGrid || !el.libraryFilters || !el.libraryStatsText) return;
 
-    const allItems = Array.isArray(libraryOverview) ? libraryOverview : [];
-    const novelCount = allItems.filter((it) => it.mediaType !== 'webtoon').length;
-    const webtoonCount = allItems.filter((it) => it.mediaType === 'webtoon').length;
+    const allBooks = getUnifiedBooks();
+    const downloadedCount = allBooks.filter((b) => b.isDownloaded).length;
+    const cloudOnlyCount = allBooks.filter((b) => !b.isDownloaded && (b.pendingFiles.length > 0 || b.cloudFiles.length > 0 || b.isOffloaded)).length;
+    const novelCount = allBooks.filter((b) => b.mediaType !== 'webtoon').length;
+    const webtoonCount = allBooks.filter((b) => b.mediaType === 'webtoon').length;
 
     if (el.btnLibraryMerge) {
-      el.btnLibraryMerge.classList.toggle('hidden', allItems.length < 2);
+      el.btnLibraryMerge.classList.toggle('hidden', downloadedCount < 2);
     }
 
-    if (!allItems.length) {
-      el.libraryStatsText.textContent = '尚無作品・匯入 JSON 或點右上角掃描雲端更新';
+    if (!allBooks.length) {
+      el.libraryStatsText.textContent = '尚無作品・點右上角「刷新書架」或匯入 JSON';
     } else {
-      const parts = [`共 ${allItems.length} 部`];
-      if (novelCount) parts.push(`小說 ${novelCount}`);
-      if (webtoonCount) parts.push(`條漫 ${webtoonCount}`);
+      const parts = [`已下載 ${downloadedCount} 部`];
+      if (cloudOnlyCount) parts.push(`雲端未載 ${cloudOnlyCount} 部`);
       el.libraryStatsText.textContent = parts.join('・');
     }
 
     const filterDefs = [
-      { id: 'all', label: '全部', count: allItems.length },
+      { id: 'all', label: '全部', count: allBooks.length },
       { id: 'novel', label: '小說', count: novelCount },
-      { id: 'webtoon', label: '條漫', count: webtoonCount }
+      { id: 'webtoon', label: '條漫', count: webtoonCount },
+      ...(cloudOnlyCount > 0
+        ? [
+            { id: 'downloaded', label: '已下載', count: downloadedCount },
+            { id: 'cloud', label: '雲端', count: cloudOnlyCount }
+          ]
+        : [])
     ];
+    if (libraryFilter === 'downloaded' && cloudOnlyCount === 0) libraryFilter = 'all';
+    if (libraryFilter === 'cloud' && cloudOnlyCount === 0) libraryFilter = 'all';
+
     el.libraryFilters.innerHTML = filterDefs
       .map(
         (f) => `
@@ -874,23 +1028,21 @@
       });
     });
 
-    const trackerData = ReaderSync.loadTrackerStatus();
-    const trackerNovels = trackerData && Array.isArray(trackerData.novels) ? trackerData.novels : [];
     const wfOverrides = ReaderSync.loadWaitfreeOverrides();
 
-    // Continue Reading hero card
-    const withChapters = allItems.filter((it) => it.chapterCount > 0);
-    const continueItem =
-      withChapters
-        .filter((it) => it.lastReadAt > 0)
-        .sort((a, b) => b.lastReadAt - a.lastReadAt)[0] ||
-      withChapters.find((it) => activeNovel && it.novel.id === activeNovel.id) ||
+    // Continue Reading hero card (downloaded books only)
+    const downloadedBooks = allBooks.filter((b) => b.isDownloaded && b.localItem);
+    const continueBook =
+      downloadedBooks
+        .filter((b) => b.localItem.lastReadAt > 0)
+        .sort((a, b) => b.localItem.lastReadAt - a.localItem.lastReadAt)[0] ||
+      downloadedBooks.find((b) => activeNovel && b.novelId === activeNovel.id) ||
       null;
 
     if (el.libraryContinueWrap) {
-      if (continueItem) {
+      if (continueBook) {
+        const continueItem = continueBook.localItem;
         const isWebtoon = continueItem.mediaType === 'webtoon';
-        const contTracker = findMatchingTrackerNovel(continueItem, trackerNovels);
         const lastTitle = continueItem.progress?.lastChapterTitle || continueItem.firstChapterTitle || '第 1 話';
         const chIdx = continueItem.currentChapterIndex >= 0 ? continueItem.currentChapterIndex + 1 : 0;
         const pct = Math.round((continueItem.currentChapterPercent || 0) * 100);
@@ -907,7 +1059,7 @@
         el.libraryContinueWrap.classList.remove('hidden');
         el.libraryContinueWrap.innerHTML = `
           <div class="card library-continue-card" data-open-novel="${escapeHtml(continueItem.novel.id)}" role="button" tabindex="0">
-            <div class="library-continue-thumb">${buildCoverMarkup(continueItem, contTracker?.cover || '')}</div>
+            <div class="library-continue-thumb">${buildCoverMarkup(continueItem, continueBook.cover || '')}</div>
             <div class="library-continue-info">
               <div class="library-continue-eyebrow">
                 <span>繼續閱讀</span>
@@ -934,41 +1086,49 @@
 
     // Filter + Search + Sort
     const q = (el.librarySearch?.value || '').trim().toLowerCase();
-    let list = allItems.filter((it) => {
-      if (libraryFilter === 'webtoon' && it.mediaType !== 'webtoon') return false;
-      if (libraryFilter === 'novel' && it.mediaType === 'webtoon') return false;
+    let list = allBooks.filter((b) => {
+      if (libraryFilter === 'webtoon' && b.mediaType !== 'webtoon') return false;
+      if (libraryFilter === 'novel' && b.mediaType === 'webtoon') return false;
+      if (libraryFilter === 'downloaded' && !b.isDownloaded) return false;
+      if (libraryFilter === 'cloud' && b.isDownloaded) return false;
       if (!q) return true;
-      const hay = [it.novel.title, ...(Array.isArray(it.novel.aliases) ? it.novel.aliases : [])]
+      const hay = [b.title, ...(Array.isArray(b.aliases) ? b.aliases : [])]
         .join(' ')
         .toLowerCase();
       return hay.includes(q);
     });
 
+    const getLastRead = (b) => b.localItem?.lastReadAt || 0;
+    const getUpdated = (b) => Math.max(b.localItem?.updatedAt || 0, Date.parse(b.latestCloudModTime || '') || 0);
+
     if (librarySort === 'updated') {
-      list = [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      list = [...list].sort((a, b) => getUpdated(b) - getUpdated(a));
     } else if (librarySort === 'title') {
-      list = [...list].sort((a, b) => String(a.novel.title || '').localeCompare(String(b.novel.title || ''), 'zh-Hant'));
+      list = [...list].sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hant'));
     } else {
-      list = [...list].sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+      list = [...list].sort((a, b) => {
+        if (a.isDownloaded !== b.isDownloaded) return a.isDownloaded ? -1 : 1;
+        return getLastRead(b) - getLastRead(a) || getUpdated(b) - getUpdated(a);
+      });
     }
 
     el.libraryGrid.innerHTML = '';
-    if (!allItems.length) {
+    if (!allBooks.length) {
       el.libraryGrid.innerHTML = `
         <div class="card library-empty-card">
           <div class="empty-icon">${iconSvg('library', 'ui-ico-xl')}</div>
           <h2>書庫目前是空的</h2>
           <p class="hint" style="margin:8px auto 16px;max-width:420px;">
-            點右上角「掃描雲端更新」同步小說與條漫，或手動匯入本機 JSON 檔案。
+            點右上角「刷新書架」瀏覽雲端封面與書名，點想看的那本再下載；也可以直接匯入本機 JSON。
           </p>
           <div class="inline-row wrap-row" style="justify-content:center;">
             <button id="btn-lib-empty-import" class="btn btn-primary" type="button">${iconSvg('import', 'ui-ico-sm')}<span>匯入 JSON 檔</span></button>
-            <button id="btn-lib-empty-sync" class="btn btn-secondary" type="button">${iconSvg('cloudSync', 'ui-ico-sm')}<span>掃描雲端更新</span></button>
+            <button id="btn-lib-empty-sync" class="btn btn-secondary" type="button">${iconSvg('cloudSync', 'ui-ico-sm')}<span>刷新雲端書架</span></button>
           </div>
         </div>
       `;
       el.libraryGrid.querySelector('#btn-lib-empty-import')?.addEventListener('click', () => el.inputImportLibrary.click());
-      el.libraryGrid.querySelector('#btn-lib-empty-sync')?.addEventListener('click', () => runCloudSyncAction({ force: false }));
+      el.libraryGrid.querySelector('#btn-lib-empty-sync')?.addEventListener('click', () => refreshCloudCatalogAction({ force: false }));
       return;
     }
 
@@ -981,29 +1141,80 @@
       return;
     }
 
-    const appendLibraryCard = (item) => {
-      const isWebtoon = item.mediaType === 'webtoon';
-      const isActive = Boolean(activeNovel && item.novel.id === activeNovel.id);
+    const appendLibraryCard = (book) => {
+      const isWebtoon = book.mediaType === 'webtoon';
+      const isDownloaded = Boolean(book.isDownloaded && book.localItem);
+      const isActive = Boolean(isDownloaded && activeNovel && book.novelId === activeNovel.id);
+      const isDownloading = downloadingBookKeys.has(book.bookKey);
+      const dlMsg = downloadingProgress.get(book.bookKey) || '下載中…';
+      const pendingCount = book.pendingFiles.length;
+      const pendingEp = book.pendingEpisodeHint || pendingCount;
+      const hasCloudUpdate = isDownloaded && pendingCount > 0;
+
       const card = document.createElement('article');
-      card.className = `library-card ${isActive ? 'is-active' : ''}`;
+      card.className = `library-card ${isActive ? 'is-active' : ''} ${!isDownloaded ? 'is-cloud-only' : ''}`;
       card.setAttribute('role', 'button');
       card.setAttribute('tabindex', '0');
 
-      const matchedTracker = findMatchingTrackerNovel(item, trackerNovels);
+      const matchedTracker = book.trackerNovel;
       const wf = matchedTracker ? ReaderSync.resolveWaitfreeState(matchedTracker, wfOverrides) : null;
       const wfBadgeHtml =
-        wf && wf.supported && wf.shortBadgeText
-          ? `<span class="library-waitfree-badge ${wf.isReady ? 'is-ready' : ''}">${escapeHtml(wf.shortBadgeText)}</span>`
+        wf && wf.supported
+          ? `<span class="library-waitfree-badge ${wf.isReady ? 'is-ready' : ''} ${wf.shortBadgeText ? '' : 'hidden'}" data-wf-role="badge" data-wf-novel-id="${escapeHtml(matchedTracker.id)}">${escapeHtml(wf.shortBadgeText || '')}</span>`
           : '';
 
-      const countLabel = `${item.chapterCount} 話`;
-      let metaText = item.chapterCount ? `最新：${item.latestChapterTitle || ''}` : '尚無章節';
+      const coverItem = book.localItem || {
+        mediaType: book.mediaType,
+        cover: book.cover,
+        novel: { id: book.novelId || book.bookKey, title: book.title, aliases: book.aliases }
+      };
+
+      let countLabel = '';
+      let metaText = '';
       let progRatio = 0;
-      if (item.chapterCount > 0 && item.lastReadAt > 0 && item.progress?.lastChapterTitle) {
-        const chIdx = item.currentChapterIndex >= 0 ? item.currentChapterIndex + 1 : 1;
-        const pct = Math.round((item.currentChapterPercent || 0) * 100);
-        metaText = `讀到 ${item.progress.lastChapterTitle}${pct > 2 ? ` (${pct}%)` : ''}`;
-        progRatio = Math.min(100, Math.round(((chIdx - 1 + (item.currentChapterPercent || 0)) / item.chapterCount) * 100));
+      let statusBadgeHtml = '';
+      let actionRowHtml = '';
+
+      if (isDownloaded) {
+        const item = book.localItem;
+        countLabel = `${item.chapterCount} 話`;
+        metaText = item.chapterCount ? `最新：${item.latestChapterTitle || ''}` : '尚無章節';
+        if (item.chapterCount > 0 && item.lastReadAt > 0 && item.progress?.lastChapterTitle) {
+          const chIdx = item.currentChapterIndex >= 0 ? item.currentChapterIndex + 1 : 1;
+          const pct = Math.round((item.currentChapterPercent || 0) * 100);
+          metaText = `讀到 ${item.progress.lastChapterTitle}${pct > 2 ? ` (${pct}%)` : ''}`;
+          progRatio = Math.min(100, Math.round(((chIdx - 1 + (item.currentChapterPercent || 0)) / item.chapterCount) * 100));
+        }
+        if (hasCloudUpdate) {
+          statusBadgeHtml = `<span class="library-cloud-badge is-update">+${pendingEp}</span>`;
+          actionRowHtml = `
+            <div class="library-card-action-row">
+              <button class="btn btn-sm btn-secondary library-dl-btn ${isDownloading ? 'is-downloading' : ''}" type="button" data-dl-book="${escapeHtml(book.bookKey)}">
+                ${isDownloading ? escapeHtml(dlMsg) : `${iconSvg('import', 'ui-ico-sm')}<span>補載 +${pendingEp}</span>`}
+              </button>
+            </div>
+          `;
+        }
+      } else {
+        const cloudHint = book.cloudEpisodeHint || pendingCount;
+        countLabel = cloudHint > 0 ? `共 ${cloudHint} 話` : '雲端';
+        const sizeLabel = book.totalPendingBytes > 0 ? ` · ${formatBytes(book.totalPendingBytes)}` : '';
+        metaText = book.isOffloaded ? `已移除本機下載${sizeLabel}` : `尚未下載${sizeLabel}`;
+        statusBadgeHtml = '<span class="library-cloud-badge">雲端</span>';
+        const canDownload = pendingCount > 0;
+        actionRowHtml = canDownload
+          ? `
+            <div class="library-card-action-row">
+              <button class="btn btn-sm btn-primary library-dl-btn ${isDownloading ? 'is-downloading' : ''}" type="button" data-dl-book="${escapeHtml(book.bookKey)}">
+                ${isDownloading ? escapeHtml(dlMsg) : `${iconSvg('import', 'ui-ico-sm')}<span>下載整本</span>`}
+              </button>
+            </div>
+          `
+          : `
+            <div class="library-card-action-row">
+              <span class="hint" style="font-size:11.5px;width:100%;text-align:center;">尚無雲端譯檔</span>
+            </div>
+          `;
       }
 
       card.innerHTML = `
@@ -1011,26 +1222,42 @@
           <span class="library-type-badge ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
           <span class="library-count-badge">${escapeHtml(countLabel)}</span>
           ${wfBadgeHtml}
-          ${buildCoverMarkup(item, matchedTracker?.cover || '')}
+          ${statusBadgeHtml}
+          ${buildCoverMarkup(coverItem, book.cover || '')}
         </div>
         <div class="library-card-body">
-          <div class="library-card-title">${escapeHtml(item.novel.title)}</div>
+          <div class="library-card-title">${escapeHtml(book.title)}</div>
           <div class="library-card-meta">${escapeHtml(metaText)}</div>
-          <div class="library-progress-bar"><div class="library-progress-fill" style="width:${progRatio}%"></div></div>
+          ${isDownloaded ? `<div class="library-progress-bar"><div class="library-progress-fill" style="width:${progRatio}%"></div></div>` : ''}
+          ${actionRowHtml}
         </div>
       `;
 
-      const openBook = async () => {
+      const dlBtn = card.querySelector('[data-dl-book]');
+      dlBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        downloadCloudBookAction(book);
+      });
+
+      const onCardActivate = async () => {
+        if (!isDownloaded) {
+          if (pendingCount > 0) {
+            downloadCloudBookAction(book);
+          } else {
+            showToast('這部作品尚未在雲端找到可下載的章節檔案');
+          }
+          return;
+        }
         await saveCurrentScrollNow();
-        await loadNovelContext(item.novel.id);
+        await loadNovelContext(book.novelId);
         switchTab('reader', { immersive: true, skipPaginationRecalc: true });
         if (activeChapter) restoreScrollForChapter(activeChapter.key);
       };
-      card.addEventListener('click', openBook);
+      card.addEventListener('click', onCardActivate);
       card.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          openBook();
+          onCardActivate();
         }
       });
 
@@ -1062,6 +1289,7 @@
   function renderSidebar() {
     const canMerge = novels.length >= 2 && Boolean(activeNovel);
     el.btnSidebarMergeNovel?.classList.toggle('hidden', !canMerge);
+    el.btnSidebarOffloadNovel?.classList.toggle('hidden', !(activeNovel && chaptersMeta.length > 0));
     el.btnSidebarDeleteNovel?.classList.toggle('hidden', !activeNovel);
     if (el.sidebarCurrentBookTitle) {
       el.sidebarCurrentBookTitle.textContent = activeNovel ? activeNovel.title : '尚未選擇作品';
@@ -1333,19 +1561,49 @@
       if (p.italic) classes.push('is-italic');
       if (p.bold) classes.push('is-bold');
 
+      const blockNotes = Array.isArray(p.notes) ? p.notes : [];
+      const blockNotesBtnHtml = blockNotes
+        .filter((nt) => nt && nt.text)
+        .map(
+          (nt) =>
+            `<button class="rt-note-btn" type="button" data-note-term="${escapeHtml(nt.term || '')}" data-note-text="${escapeHtml(nt.text)}" aria-label="查看翻譯註解">註</button>`
+        )
+        .join('');
+
       html += `
         <div class="${classes.join(' ')}" data-idx="${idx}">
-          <div class="para-zh">${renderRichText(p.zh || p.ko)}${inlineKoBtn}</div>
+          <div class="para-zh">${renderRichText(p.zh || p.ko)}${blockNotesBtnHtml}${inlineKoBtn}</div>
           ${p.ko && mode !== 'zh-only' ? `<div class="para-ko ${showKo ? '' : 'hidden'}">${renderRichText(p.ko)}</div>` : ''}
         </div>
       `;
     });
+
+    const chapterNotes = Array.isArray(activeChapter.notes) ? activeChapter.notes.filter((nt) => nt && nt.text) : [];
+    if (chapterNotes.length > 0) {
+      html += `
+        <aside class="chapter-notes-card" aria-label="本章翻譯註解">
+          <div class="chapter-notes-title">翻譯註解</div>
+          <ul class="chapter-notes-list">
+            ${chapterNotes
+              .map((nt) => `<li>${nt.term ? `<strong>${escapeHtml(nt.term)}：</strong>` : ''}${escapeHtml(nt.text)}</li>`)
+              .join('')}
+          </ul>
+        </aside>
+      `;
+    }
 
     if (paged) {
       html += '<span id="reader-end-sentinel" aria-hidden="true"></span>';
     }
 
     el.readerContent.innerHTML = html;
+
+    el.readerContent.querySelectorAll('.rt-note-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openNotePopover(btn.dataset.noteTerm || '', btn.dataset.noteText || '');
+      });
+    });
 
     el.readerContent.querySelectorAll('.chapter-img-frame').forEach((frame) => {
       frame.addEventListener('click', (e) => {
@@ -1790,9 +2048,9 @@
             : `等待免費（${escapeHtml(wf.periodLabel)}）· 點右側開始倒數`;
 
         waitfreeBarHtml = `
-          <div class="tracker-waitfree-bar ${barCls}">
+          <div class="tracker-waitfree-bar ${barCls}" data-wf-role="bar" data-wf-novel-id="${escapeHtml(n.id)}">
             <div class="tracker-waitfree-main">
-              <span>${mainTxt}</span>
+              <span data-wf-role="text">${mainTxt}</span>
               ${chips.join('')}
             </div>
             <div class="tracker-waitfree-actions">
@@ -1803,6 +2061,7 @@
         `;
       }
 
+      const matchingLibItem = (libraryOverview || []).find((item) => findMatchingTrackerNovel(item, [n]) && item.chapterCount > 0) || null;
       const coverThumbHtml =
         n.cover && isSafeImageSrc(n.cover)
           ? `<img class="tracker-card-cover" src="${escapeHtml(n.cover)}" alt="${escapeHtml(n.title || '')}" loading="lazy" decoding="async" />`
@@ -1845,13 +2104,29 @@
 
         <div class="tracker-card-foot">
           <span class="tracker-foot-meta">${escapeHtml(footMeta.join(' · '))}</span>
-          ${
-            safeUrl
-              ? `<a class="btn btn-sm btn-secondary tracker-ext-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${iconSvg('externalLink', 'ui-ico-sm')}<span>前往作品頁</span></a>`
-              : ''
-          }
+          <div class="tracker-card-actions-inline">
+            ${
+              matchingLibItem
+                ? `<button class="btn btn-sm btn-primary" type="button" data-open-lib-novel="${escapeHtml(matchingLibItem.novel.id)}">${iconSvg('book', 'ui-ico-sm')}<span>開啟閱讀</span></button>`
+                : ''
+            }
+            ${
+              safeUrl
+                ? `<a class="btn btn-sm btn-secondary tracker-ext-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${iconSvg('externalLink', 'ui-ico-sm')}<span>前往作品頁</span></a>`
+                : ''
+            }
+          </div>
         </div>
       `;
+
+      card.querySelectorAll('[data-open-lib-novel]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await saveCurrentScrollNow();
+          await loadNovelContext(btn.dataset.openLibNovel);
+          switchTab('reader', { immersive: true, skipPaginationRecalc: true });
+          if (activeChapter) restoreScrollForChapter(activeChapter.key);
+        });
+      });
 
       card.querySelectorAll('[data-reset-waitfree]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1949,7 +2224,7 @@
     setSyncBanner(busy, bannerText);
   }
 
-  async function runCloudSyncAction({ force = false } = {}) {
+  async function refreshCloudCatalogAction({ force = false } = {}) {
     if (cloudSyncRunning) return;
     const gasUrl = String(cloudSyncSettings.gasUrl || '').trim();
     const token = String(cloudSyncSettings.token || '').trim();
@@ -1961,19 +2236,9 @@
       return;
     }
 
-    setCloudSyncBusy(true, force ? '強制掃描雲端清單中…' : '掃描清單中…');
-
+    setCloudSyncBusy(true, force ? '強制刷新雲端書架中…' : '正在刷新雲端書架…');
     try {
-      await saveCurrentScrollNow();
-      const hadActiveNovel = Boolean(activeNovel);
-      const prevNovelId = activeNovel?.id || null;
-      const prevChapterKey = activeChapter?.key || null;
-
-      await ReaderDB.repairMixedMediaLibrary().catch((err) => {
-        console.warn('Pre-sync repair failed:', err);
-        return null;
-      });
-      const result = await ReaderSync.runCloudSync({
+      const res = await ReaderSync.refreshCloudCatalog({
         gasUrl,
         token,
         force,
@@ -1984,27 +2249,105 @@
           }
         }
       });
-
-      await ReaderDB.repairMixedMediaLibrary().catch((err) => {
-        console.warn('Post-sync repair failed:', err);
-        return null;
-      });
-      const targetNovelId = hadActiveNovel ? prevNovelId : result.primaryNovelId;
-      const keepChapterKey = hadActiveNovel && targetNovelId === prevNovelId ? prevChapterKey : null;
-      await loadNovelContext(targetNovelId, keepChapterKey);
+      cloudCatalog = res.catalog || { scannedAt: Date.now(), files: [] };
+      await refreshLibraryOverview();
       renderTrackerTab();
 
       if (!el.settingsModal.classList.contains('hidden') && el.cloudSyncMetaText) {
-        const manifestList = await ReaderDB.listSyncManifest();
-        el.cloudSyncMetaText.textContent = `本機同步紀錄：${manifestList.length} 個檔案`;
+        el.cloudSyncMetaText.textContent = `本機同步紀錄：${localManifestCache.length} 個檔案`;
       }
 
-      showToast(result.summaryText || '雲端掃描完成', 4500);
+      const books = getUnifiedBooks();
+      const cloudNewCount = books.filter((b) => !b.isDownloaded && b.pendingFiles.length > 0).length;
+      const updateCount = books.filter((b) => b.isDownloaded && b.pendingFiles.length > 0).length;
+      const parts = ['已刷新書架'];
+      if (res.trackerUpdated) parts.push('已更新封面與追更');
+      if (cloudNewCount) parts.push(`雲端未載 ${cloudNewCount} 部`);
+      if (updateCount) parts.push(`${updateCount} 部有新話`);
+      showToast(parts.join('・'), 3600);
     } catch (err) {
-      showToast(`雲端同步失敗：${err.message}`, 4500);
+      showToast(`刷新書架失敗：${err.message}`, 4500);
     } finally {
       setCloudSyncBusy(false);
     }
+  }
+
+  async function downloadCloudBookAction(book) {
+    if (!book || !book.bookKey) return;
+    if (downloadingBookKeys.has(book.bookKey)) return;
+
+    const gasUrl = String(cloudSyncSettings.gasUrl || '').trim();
+    const token = String(cloudSyncSettings.token || '').trim();
+    if (!gasUrl || !token) {
+      showToast('請先設定 GAS Web App 網址與存取密鑰（Token）');
+      await openSettingsModal();
+      return;
+    }
+
+    const files = Array.isArray(book.pendingFiles) && book.pendingFiles.length ? book.pendingFiles : book.cloudFiles;
+    if (!files || !files.length) {
+      showToast('目前沒有可下載的雲端檔案');
+      return;
+    }
+
+    downloadingBookKeys.add(book.bookKey);
+    downloadingProgress.set(book.bookKey, `準備下載…`);
+    setSyncBanner(true, `準備下載《${book.title}》…`);
+    renderLibraryTab();
+
+    try {
+      await saveCurrentScrollNow();
+      const res = await ReaderSync.downloadCloudBook({
+        gasUrl,
+        token,
+        files,
+        db: ReaderDB,
+        bookHint: {
+          bookKey: book.bookKey,
+          novelId: book.isLocal ? book.novelId : book.trackerNovel?.id || null,
+          title: book.title,
+          aliases: book.aliases,
+          mediaType: book.mediaType,
+          cover: book.cover
+        },
+        onProgress: (prog) => {
+          const msg = prog?.message || '下載中…';
+          downloadingProgress.set(book.bookKey, msg);
+          if (el.cloudSyncBannerText) {
+            el.cloudSyncBannerText.textContent = `《${book.title}》${msg}`;
+          }
+          const escKey = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(book.bookKey) : book.bookKey.replace(/"/g, '\\"');
+          const btn = el.libraryGrid?.querySelector(`[data-dl-book="${escKey}"]`);
+          if (btn) btn.textContent = msg;
+        }
+      });
+
+      const keepActiveId = activeNovel?.id || res.primaryNovelId;
+      await loadNovelContext(keepActiveId, activeNovel?.id === keepActiveId ? activeChapter?.key || null : null);
+      renderTrackerTab();
+
+      const delta = (res.addedChapters || 0) + (res.updatedChapters || 0);
+      if (res.failedCount > 0) {
+        showToast(`《${book.title}》已下載部分內容（+${delta} 話，${res.failedCount} 檔失敗可再點續傳）`, 4500);
+      } else if (delta > 0) {
+        showToast(`《${book.title}》下載完成（+${delta} 話）`, 3500);
+      } else {
+        showToast(`《${book.title}》已是最新版本`, 3000);
+      }
+    } catch (err) {
+      showToast(`下載《${book.title}》失敗：${err.message}`, 4500);
+    } finally {
+      downloadingBookKeys.delete(book.bookKey);
+      downloadingProgress.delete(book.bookKey);
+      if (downloadingBookKeys.size === 0 && !cloudSyncRunning && !trackerSyncRunning) {
+        setSyncBanner(false);
+      }
+      renderLibraryTab();
+    }
+  }
+
+  async function runCloudSyncAction({ force = false } = {}) {
+    return refreshCloudCatalogAction({ force });
   }
 
   function showImportSummary(stats) {
@@ -2114,6 +2457,17 @@
     el.btnSidebarGoLibrary?.addEventListener('click', () => {
       exitReaderTo('library');
     });
+    el.btnSidebarOffloadNovel?.addEventListener('click', async () => {
+      if (!activeNovel) return;
+      if (!confirm(`確定要移除「${activeNovel.title}」的本機下載內容嗎？\n\n閱讀進度與書籤都會完整保留，之後隨時可以從雲端書架重新下載。`)) return;
+      await saveCurrentScrollNow();
+      await ReaderDB.offloadNovelChapters(activeNovel.id);
+      if (isMobileViewport()) closeDrawer();
+      await loadNovelContext(null);
+      await refreshLibraryOverview();
+      exitReaderTo('library');
+      showToast('已移除本機下載（進度與書籤已保留）');
+    });
     el.btnSidebarDeleteNovel?.addEventListener('click', async () => {
       if (!activeNovel) return;
       if (!confirm(`確定要刪除整部作品「${activeNovel.title}」與其所有章節嗎？`)) return;
@@ -2202,7 +2556,7 @@
         gesture.dragging = false;
         clearLongPress();
 
-        if (uiSettings.readingMode === 'tap' && !e.target.closest('.para-ko-btn, .chapter-img-frame, a, button')) {
+        if (uiSettings.readingMode === 'tap' && !e.target.closest('.para-ko-btn, .rt-note-btn, .chapter-img-frame, a, button')) {
           const koBlock = e.target.closest('.para-block.has-ko');
           if (koBlock) {
             gesture.longPressTimer = setTimeout(() => {
@@ -2343,6 +2697,27 @@
       backSwipe.armed = false;
     }, { passive: true });
 
+    el.btnCloseNotePopover?.addEventListener('click', closeNotePopover);
+    el.notePopoverBackdrop?.addEventListener('click', (e) => {
+      if (e.target === el.notePopoverBackdrop) closeNotePopover();
+    });
+
+    // Quick-jump page scrubber
+    if (el.readerPageScrubber && el.readerPageRange) {
+      ['touchstart', 'touchmove', 'touchend', 'click'].forEach((ev) => {
+        el.readerPageScrubber.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+      });
+      el.readerPageRange.addEventListener('input', () => {
+        if (!isPagedMode()) return;
+        const target = Math.max(0, (Number(el.readerPageRange.value) || 1) - 1);
+        goToPage(target, { animate: false, save: false });
+      });
+      el.readerPageRange.addEventListener('change', () => {
+        if (!isPagedMode()) return;
+        saveCurrentScrollNow().catch(() => {});
+      });
+    }
+
     el.btnCloseLightbox?.addEventListener('click', closeImageLightbox);
     el.imageLightbox?.addEventListener('click', (e) => {
       if (e.target === el.imageLightbox || e.target.classList.contains('lightbox-stage')) {
@@ -2355,15 +2730,19 @@
       el.btnLightboxToggleKo.textContent = hiddenNow ? '顯示圖片韓文原文' : '隱藏圖片韓文原文';
     });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) {
-        closeImageLightbox();
+      if (e.key === 'Escape') {
+        if (el.notePopoverBackdrop && !el.notePopoverBackdrop.classList.contains('hidden')) {
+          closeNotePopover();
+        } else if (el.imageLightbox && !el.imageLightbox.classList.contains('hidden')) {
+          closeImageLightbox();
+        }
       }
     });
 
     el.readerViewport.addEventListener('click', (e) => {
       if (!activeChapter) return;
       if (Date.now() < gesture.suppressClickUntil) return;
-      if (e.target.closest('a, button, .para-ko-btn, .chapter-img-frame')) return;
+      if (e.target.closest('a, button, .para-ko-btn, .rt-note-btn, .chapter-img-frame')) return;
 
       if (!isPagedMode()) {
         if (!isMobileViewport() || (!isWebtoonContext() && e.target.closest('.para-block.tappable'))) return;
@@ -2435,13 +2814,30 @@
     el.btnFontSans?.addEventListener('click', () => setFontFamily('sans'));
     el.btnFontSerif?.addEventListener('click', () => setFontFamily('serif'));
 
-    // Theme & reading controls
-    const toggleTheme = async () => {
-      uiSettings.theme = uiSettings.theme === 'dark' ? 'light' : 'dark';
+    // Theme & reading controls (light -> sepia -> dark -> light, plus auto in sheet)
+    const cycleTheme = async () => {
+      const current = resolveEffectiveTheme(uiSettings.theme);
+      uiSettings.theme = current === 'light' ? 'sepia' : current === 'sepia' ? 'dark' : 'light';
       await persistUiSettings();
     };
-    el.btnThemeToggle.addEventListener('click', toggleTheme);
-    document.getElementById('sheet-theme-toggle').addEventListener('click', toggleTheme);
+    const setThemePref = async (pref) => {
+      uiSettings.theme = pref;
+      await persistUiSettings();
+    };
+    el.btnThemeToggle.addEventListener('click', cycleTheme);
+    document.getElementById('sheet-theme-toggle').addEventListener('click', cycleTheme);
+    el.btnThemeAuto?.addEventListener('click', () => setThemePref('auto'));
+    el.btnThemeLight?.addEventListener('click', () => setThemePref('light'));
+    el.btnThemeSepia?.addEventListener('click', () => setThemePref('sepia'));
+    el.btnThemeDark?.addEventListener('click', () => setThemePref('dark'));
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', () => {
+          if (uiSettings.theme === 'auto') applySettingsToUI();
+        });
+      }
+    }
 
     const onModeChange = async (val) => {
       uiSettings.readingMode = val;
@@ -3142,13 +3538,39 @@
     const versionEl = document.getElementById('app-version-label');
     if (versionEl) versionEl.textContent = APP_VERSION;
     registerServiceWorker();
-    const savedUi = await ReaderDB.getSetting('ui', {});
-    uiSettings = { ...DEFAULT_UI, ...(savedUi || {}) };
+    const savedUi = (await ReaderDB.getSetting('ui', {})) || {};
+    let uiMigrated = false;
+    const mergedUi = { ...DEFAULT_UI, ...savedUi };
+    if (!savedUi._v160ZhDefaultApplied) {
+      if (!savedUi.readingMode || savedUi.readingMode === 'tap') {
+        mergedUi.readingMode = 'zh-only';
+      }
+      mergedUi._v160ZhDefaultApplied = true;
+      uiMigrated = true;
+    }
+    uiSettings = mergedUi;
+    if (uiMigrated) {
+      await ReaderDB.setSetting('ui', uiSettings);
+    }
     cloudSyncSettings = ReaderSync.loadConfig();
 
     applySettingsToUI();
     bindEvents();
-    const repairRes = await ReaderDB.repairMixedMediaLibrary().catch((err) => {
+
+    // Hydrate tracker status (migrating legacy localStorage) & cloud catalog from IndexedDB
+    const [, loadedCatalog] = await Promise.all([
+      ReaderSync.hydrateTrackerStatus(ReaderDB),
+      ReaderSync.loadCloudCatalog(ReaderDB)
+    ]);
+    cloudCatalog = loadedCatalog || { scannedAt: 0, files: [] };
+
+    // One-time v3 metadata/body split migration for low mobile RAM
+    await ReaderDB.migrateChapterBodiesIfNeeded().catch((err) => {
+      console.warn('Chapter body migration failed:', err);
+      return null;
+    });
+
+    await ReaderDB.repairMixedMediaLibrary().catch((err) => {
       console.warn('Init repair failed:', err);
       return null;
     });
@@ -3158,22 +3580,12 @@
     syncHistoryState('replace', 'library');
     renderTrackerTab();
 
-    if (
-      (repairRes?.clearedManifestCount > 0 || repairRes?.deletedBrokenChapters > 0) &&
-      cloudSyncSettings.gasUrl &&
-      cloudSyncSettings.token
-    ) {
-      showToast('偵測到舊版異常條漫快取，正在自動重新同步…', 3500);
-      runCloudSyncAction({ force: false }).catch((err) => {
-        console.warn('Auto re-sync after repair failed:', err);
-      });
-    }
-
-    // Keep waitfree countdowns live every 30s while visible
+    // Update waitfree countdowns in place every 30s without collapsing open details
     setInterval(() => {
       if (document.hidden) return;
-      if (currentTab === 'tracker') renderTrackerTab();
-      else if (currentTab === 'library') renderLibraryTab();
+      if (currentTab === 'tracker' || currentTab === 'library') {
+        refreshWaitfreeCountdownsInPlace();
+      }
     }, 30000);
   }
 

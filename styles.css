@@ -28,6 +28,27 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+body[data-theme="sepia"] {
+  --bg: #EFE5CE;
+  --bg-subtle: #E5D7B9;
+  --surface: #F7F0DE;
+  --border: #D9C9A8;
+  --chip-border: #C4B18A;
+  --text: #3B2F23;
+  --text-secondary: #5A4735;
+  --text-muted: #78644F;
+  --icon-color: #5A4735;
+  --primary-bg: #E2CCA4;
+  --primary-hover: #D8BE8F;
+  --primary-text: #5E3A12;
+  --active-pill-bg: #DEC394;
+  --active-pill-text: #3B2308;
+  --highlight-bg: #ECE0BF;
+  --danger-bg: #F3D9D2;
+  --danger: #9B2C1F;
+  --shadow: 0 1px 3px rgba(59, 47, 35, 0.08), 0 4px 12px rgba(59, 47, 35, 0.04);
+}
+
 body[data-theme="dark"] {
   --bg: #131314;
   --bg-subtle: #1E1F20;
@@ -3046,4 +3067,210 @@ body[data-theme="dark"] .webtoon-canvas {
 #tab-reader.webtoon-mode #btn-prev-chapter,
 #tab-reader.webtoon-mode #btn-next-chapter {
   display: inline-flex !important;
+}
+
+/* v1.6.0: Sepia swatch, Quick-Jump Page Scrubber, Inline Translation Notes, Cloud Bookshelf Actions */
+body[data-theme="sepia"] .webtoon-canvas {
+  background: #F7F0DE;
+}
+
+.theme-segmented-control {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.seg-btn-sepia {
+  background: #F4ECD8;
+  color: #5E3A12;
+}
+
+.seg-btn-sepia.active {
+  background: #DEC394;
+  color: #3B2308;
+  box-shadow: inset 0 0 0 1px #B89356;
+}
+
+/* Quick-Jump Page Scrubber */
+.reader-page-scrubber {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 18px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+  z-index: 28;
+}
+
+#tab-reader.paged-mode .reader-page-scrubber:not(.hidden) {
+  display: flex;
+}
+
+.scrubber-label,
+.scrubber-pct {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.scrubber-label {
+  min-width: 48px;
+}
+
+.scrubber-pct {
+  min-width: 34px;
+  text-align: right;
+}
+
+.scrubber-range {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--primary-text);
+  height: 22px;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  #tab-reader.paged-mode .reader-page-scrubber:not(.hidden) {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(59px + var(--safe-bottom));
+    padding: 6px 16px;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+
+  body.immersive-active #tab-reader.paged-mode .reader-page-scrubber {
+    transform: translateY(120%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  body:not(.immersive-active) #tab-reader.paged-mode .reader-page-status {
+    margin-bottom: calc(95px + var(--safe-bottom));
+  }
+}
+
+/* Inline Translation Notes */
+.rt-note-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68em;
+  line-height: 1;
+  font-weight: 700;
+  padding: 2px 5px;
+  margin: 0 2px;
+  vertical-align: super;
+  border-radius: 5px;
+  border: 1px solid var(--primary-text);
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.rt-note-btn:hover,
+.rt-note-btn:active {
+  background: var(--primary-hover);
+  transform: scale(1.06);
+}
+
+.chapter-notes-card {
+  margin-top: 28px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: calc(var(--reader-font-size) - 3px);
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.chapter-notes-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.chapter-notes-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note-popover-card {
+  max-width: 460px;
+}
+
+.note-popover-text {
+  font-size: 15.5px;
+  line-height: 1.75;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Cloud Bookshelf States (On-Demand Download) */
+.library-card.is-cloud-only .library-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(19, 19, 20, 0.08) 0%, rgba(19, 19, 20, 0.34) 100%);
+  pointer-events: none;
+}
+
+.library-cloud-badge {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 3;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(11, 87, 208, 0.9);
+  color: #FFFFFF;
+  letter-spacing: 0.02em;
+}
+
+.library-cloud-badge.is-update {
+  background: rgba(19, 115, 51, 0.92);
+}
+
+.library-card-action-row {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.library-dl-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.library-dl-btn.is-downloading {
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.tracker-card-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }

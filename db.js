@@ -8,11 +8,13 @@
   'use strict';
 
   const DB_NAME = 'kkp_reader_pwa_db';
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
+  const REPAIR_VERSION = 2;
 
   const STORES = {
     NOVELS: 'novels',
     CHAPTERS: 'chapters',
+    CHAPTER_BODIES: 'chapterBodies',
     GLOSSARY: 'glossary',
     PROGRESS: 'readingProgress',
     SETTINGS: 'appSettings',
@@ -138,6 +140,22 @@
     return `title:${normalizeTitle(ch && ch.title)}`;
   }
 
+  function normalizeNotesList(rawNotes) {
+    if (!Array.isArray(rawNotes)) return [];
+    const out = [];
+    for (const item of rawNotes) {
+      if (typeof item === 'string') {
+        const text = item.trim();
+        if (text) out.push({ term: '', text });
+      } else if (item && typeof item === 'object') {
+        const text = String(item.text || item.note || item.content || '').trim();
+        const term = String(item.term || item.label || item.title || '').trim();
+        if (text) out.push({ term, text });
+      }
+    }
+    return out;
+  }
+
   function normalizeParagraphBlock(p) {
     if (typeof p === 'string') {
       return {
@@ -164,16 +182,73 @@
       if (typeof block.alt === 'string' && block.alt) out.alt = block.alt;
       if (typeof block.caption === 'string' && block.caption) out.caption = block.caption;
     }
+    const notes = normalizeNotesList(block.notes);
+    if (notes.length) {
+      out.notes = notes;
+    }
     return out;
   }
 
   function chapterContentSignature(ch) {
+    const chNotes = normalizeNotesList(ch.notes);
     return JSON.stringify({
       title: String(ch.title || '').trim(),
       summary: String(ch.summary || '').trim(),
       sourceUrl: String(ch.sourceUrl || '').trim(),
+      ...(chNotes.length ? { notes: chNotes } : {}),
       paragraphs: Array.isArray(ch.paragraphs) ? ch.paragraphs.map(normalizeParagraphBlock) : []
     });
+  }
+
+  function splitChapterRecord(ch) {
+    const paragraphs = Array.isArray(ch.paragraphs) ? ch.paragraphs : [];
+    const nonBlank = paragraphs.filter((p) => p && p.type !== 'blank');
+    const hasValidWebtoonImages = nonBlank.some(
+      (blk) => blk.type === 'image' && /^data:image\//i.test(String(blk.src || '').trim())
+    );
+    const brokenImage = isBrokenImageOnlyChapter({ ...ch, paragraphs });
+    const meta = {
+      key: ch.key,
+      id: ch.id,
+      novelId: ch.novelId,
+      mediaType: ch.mediaType === 'webtoon' ? 'webtoon' : 'novel',
+      mergeKey: ch.mergeKey || buildChapterMergeKey(ch),
+      chapterNum: ch.chapterNum ?? null,
+      sortOrder: typeof ch.sortOrder === 'number' ? ch.sortOrder : 0,
+      title: ch.title || '',
+      sourceUrl: ch.sourceUrl || '',
+      summary: ch.summary || '',
+      ...(Array.isArray(ch.notes) && ch.notes.length ? { notes: ch.notes } : {}),
+      ...(Number.isInteger(ch.partCount) ? { partCount: ch.partCount } : {}),
+      ...(Array.isArray(ch.receivedParts) ? { receivedParts: ch.receivedParts } : {}),
+      paraCount: nonBlank.length,
+      hasValidWebtoonImages,
+      isBrokenImage: brokenImage,
+      contentSig: ch.contentSig || '',
+      createdAt: ch.createdAt || Date.now(),
+      updatedAt: ch.updatedAt || Date.now()
+    };
+    const body = {
+      key: ch.key,
+      novelId: ch.novelId,
+      paragraphs,
+      ...(ch.parts && typeof ch.parts === 'object' ? { parts: ch.parts } : {})
+    };
+    return { meta, body };
+  }
+
+  function joinChapterMetaAndBody(meta, body) {
+    if (!meta) return null;
+    const merged = { ...meta };
+    if (body && Array.isArray(body.paragraphs)) {
+      merged.paragraphs = body.paragraphs;
+    } else if (!Array.isArray(merged.paragraphs)) {
+      merged.paragraphs = [];
+    }
+    if (body && body.parts && typeof body.parts === 'object') {
+      merged.parts = body.parts;
+    }
+    return merged;
   }
 
   function compareChapters(a, b) {
@@ -227,6 +302,7 @@
     const partIndex = Number.isInteger(ch.partIndex) && ch.partIndex >= 0 ? ch.partIndex : null;
     const partCount = Number.isInteger(ch.partCount) && ch.partCount > 0 ? ch.partCount : null;
     const chapterNum = Number.isInteger(ch.chapterNum) ? ch.chapterNum : undefined;
+    const chNotes = normalizeNotesList(ch.notes || ch.translator_notes || ch.translatorNotes);
 
     return {
       id: ch.id ? String(ch.id).trim() : '',
@@ -234,6 +310,7 @@
       sourceUrl: String(ch.sourceUrl || ''),
       summary: String(ch.summary || ch.chapter_summary || '').trim(),
       mediaType,
+      ...(chNotes.length ? { notes: chNotes } : {}),
       ...(chapterNum !== undefined ? { chapterNum } : {}),
       ...(partIndex !== null ? { partIndex } : {}),
       ...(partCount !== null ? { partCount } : {}),
@@ -683,10 +760,14 @@
             : chTitle;
           const resolvedSummary = String(rawCh.summary || '').trim() || String(existingCh?.summary || '').trim();
           const resolvedSourceUrl = String(rawCh.sourceUrl || '').trim() || String(existingCh?.sourceUrl || '').trim();
+          const resolvedNotes = normalizeNotesList(rawCh.notes).length
+            ? normalizeNotesList(rawCh.notes)
+            : normalizeNotesList(existingCh?.notes);
           const incomingSig = chapterContentSignature({
             title: resolvedTitle,
             summary: resolvedSummary,
             sourceUrl: resolvedSourceUrl,
+            notes: resolvedNotes,
             paragraphs: mergedParagraphs
           });
 
@@ -703,6 +784,7 @@
             title: resolvedTitle,
             sourceUrl: resolvedSourceUrl,
             summary: resolvedSummary,
+            ...(resolvedNotes.length ? { notes: resolvedNotes } : {}),
             partCount,
             receivedParts,
             parts: nextParts,
@@ -738,10 +820,13 @@
               : chTitle;
           const resolvedSummary = String(rawCh.summary || '').trim() || String(existingCh.summary || '').trim();
           const resolvedSourceUrl = String(rawCh.sourceUrl || '').trim() || String(existingCh.sourceUrl || '').trim();
+          const incomingNotes = normalizeNotesList(rawCh.notes);
+          const resolvedNotes = incomingNotes.length ? incomingNotes : normalizeNotesList(existingCh.notes);
           const candidate = {
             title: resolvedTitle,
             summary: resolvedSummary,
             sourceUrl: resolvedSourceUrl,
+            notes: resolvedNotes,
             paragraphs
           };
           const incomingSig = chapterContentSignature(candidate);
@@ -758,6 +843,7 @@
               title: resolvedTitle,
               sourceUrl: resolvedSourceUrl,
               summary: resolvedSummary,
+              ...(resolvedNotes.length ? { notes: resolvedNotes } : {}),
               paragraphs,
               contentSig: incomingSig,
               updatedAt: now
@@ -774,10 +860,12 @@
             stats.skippedChapters++;
           }
         } else {
+          const chNotes = normalizeNotesList(rawCh.notes);
           const candidate = {
             title: chTitle,
             summary: String(rawCh.summary || '').trim(),
             sourceUrl: String(rawCh.sourceUrl || '').trim(),
+            notes: chNotes,
             paragraphs
           };
           const incomingSig = chapterContentSignature(candidate);
@@ -793,6 +881,7 @@
             title: chTitle,
             sourceUrl: candidate.sourceUrl,
             summary: candidate.summary,
+            ...(chNotes.length ? { notes: chNotes } : {}),
             paragraphs,
             contentSig: incomingSig,
             createdAt: rawCh.createdAt || now,
@@ -875,6 +964,10 @@
           store.createIndex('by_novel', 'novelId', { unique: false });
           store.createIndex('by_novel_order', ['novelId', 'chapterNum', 'sortOrder'], { unique: false });
         }
+        if (!db.objectStoreNames.contains(STORES.CHAPTER_BODIES)) {
+          const store = db.createObjectStore(STORES.CHAPTER_BODIES, { keyPath: 'key' });
+          store.createIndex('by_novel', 'novelId', { unique: false });
+        }
         if (!db.objectStoreNames.contains(STORES.GLOSSARY)) {
           const store = db.createObjectStore(STORES.GLOSSARY, { keyPath: 'key' });
           store.createIndex('by_novel', 'novelId', { unique: false });
@@ -944,7 +1037,14 @@
   async function deleteNovel(novelId) {
     const db = await openDB();
     const tx = db.transaction(
-      [STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      [
+        STORES.NOVELS,
+        STORES.CHAPTERS,
+        STORES.CHAPTER_BODIES,
+        STORES.GLOSSARY,
+        STORES.PROGRESS,
+        STORES.SYNC_MANIFEST
+      ],
       'readwrite'
     );
     tx.objectStore(STORES.NOVELS).delete(novelId);
@@ -987,17 +1087,83 @@
         req.onerror = () => reject(req.error);
       });
 
-    await Promise.all([deleteByNovel(STORES.CHAPTERS), deleteByNovel(STORES.GLOSSARY), deleteSyncByNovel()]);
+    await Promise.all([
+      deleteByNovel(STORES.CHAPTERS),
+      deleteByNovel(STORES.CHAPTER_BODIES),
+      deleteByNovel(STORES.GLOSSARY),
+      deleteSyncByNovel()
+    ]);
     await txDone(tx);
   }
 
-  async function listChaptersMeta(novelId) {
+  async function offloadNovelChapters(novelId) {
+    if (!novelId) return;
     const db = await openDB();
-    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
-    const index = tx.objectStore(STORES.CHAPTERS).index('by_novel');
-    const items = [];
+    const tx = db.transaction(
+      [STORES.NOVELS, STORES.CHAPTERS, STORES.CHAPTER_BODIES, STORES.SYNC_MANIFEST],
+      'readwrite'
+    );
+    const novelStore = tx.objectStore(STORES.NOVELS);
+    const existingNovel = await reqToPromise(novelStore.get(novelId));
+    if (existingNovel) {
+      novelStore.put({ ...existingNovel, offloaded: true, updatedAt: Date.now() });
+    }
+
+    const deleteByNovel = (storeName) =>
+      new Promise((resolve, reject) => {
+        const index = tx.objectStore(storeName).index('by_novel');
+        const req = index.openCursor(IDBKeyRange.only(novelId));
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (cursor) {
+            cursor.delete();
+            cursor.continue();
+          } else {
+            resolve();
+          }
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+    const deleteSyncByNovel = () =>
+      new Promise((resolve, reject) => {
+        const req = tx.objectStore(STORES.SYNC_MANIFEST).openCursor();
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (cursor) {
+            const rec = cursor.value;
+            if (
+              rec &&
+              rec.payloadKind !== 'tracker-status' &&
+              (rec.novelId === novelId || (Array.isArray(rec.novelIds) && rec.novelIds.includes(novelId)))
+            ) {
+              cursor.delete();
+            }
+            cursor.continue();
+          } else {
+            resolve();
+          }
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+    await Promise.all([
+      deleteByNovel(STORES.CHAPTERS),
+      deleteByNovel(STORES.CHAPTER_BODIES),
+      deleteSyncByNovel()
+    ]);
+    await txDone(tx);
+  }
+
+  async function migrateChapterBodiesIfNeeded() {
+    const already = await getSetting('chapterBodiesMigratedV3', false);
+    if (already) return { migratedCount: 0, skipped: true };
+
+    const db = await openDB();
+    const legacyKeys = [];
+    const scanTx = db.transaction(STORES.CHAPTERS, 'readonly');
     await new Promise((resolve, reject) => {
-      const req = index.openCursor(IDBKeyRange.only(novelId));
+      const req = scanTx.objectStore(STORES.CHAPTERS).openCursor();
       req.onsuccess = (e) => {
         const cursor = e.target.result;
         if (!cursor) {
@@ -1005,44 +1171,94 @@
           return;
         }
         const ch = cursor.value;
-        const paras = Array.isArray(ch.paragraphs) ? ch.paragraphs : [];
-        items.push({
-          key: ch.key,
-          id: ch.id,
-          novelId: ch.novelId,
-          mediaType: ch.mediaType === 'webtoon' ? 'webtoon' : 'novel',
-          mergeKey: ch.mergeKey,
-          chapterNum: ch.chapterNum,
-          sortOrder: ch.sortOrder,
-          title: ch.title,
-          summary: ch.summary || '',
-          sourceUrl: ch.sourceUrl || '',
-          partCount: Number.isInteger(ch.partCount) ? ch.partCount : null,
-          receivedPartsCount: Array.isArray(ch.receivedParts) ? ch.receivedParts.length : null,
-          paraCount: paras.filter((p) => p && p.type !== 'blank').length,
-          createdAt: ch.createdAt,
-          updatedAt: ch.updatedAt
-        });
+        if (ch && ch.key && (Array.isArray(ch.paragraphs) || (ch.parts && typeof ch.parts === 'object'))) {
+          legacyKeys.push(ch.key);
+        }
         cursor.continue();
       };
       req.onerror = () => reject(req.error);
+    });
+    await txDone(scanTx);
+
+    let migratedCount = 0;
+    const BATCH = 5;
+    for (let i = 0; i < legacyKeys.length; i += BATCH) {
+      const slice = legacyKeys.slice(i, i + BATCH);
+      const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
+      const metaStore = tx.objectStore(STORES.CHAPTERS);
+      const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
+      for (const k of slice) {
+        const full = await reqToPromise(metaStore.get(k));
+        if (!full) continue;
+        const { meta, body } = splitChapterRecord(full);
+        bodyStore.put(body);
+        metaStore.put(meta);
+        migratedCount++;
+      }
+      await txDone(tx);
+    }
+
+    await setSetting('chapterBodiesMigratedV3', true);
+    return { migratedCount, skipped: false };
+  }
+
+  async function listChaptersMeta(novelId) {
+    const db = await openDB();
+    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
+    const index = tx.objectStore(STORES.CHAPTERS).index('by_novel');
+    const rows = await reqToPromise(index.getAll(IDBKeyRange.only(novelId)));
+    const items = (rows || []).map((ch) => {
+      const legacyCount = Array.isArray(ch.paragraphs)
+        ? ch.paragraphs.filter((p) => p && p.type !== 'blank').length
+        : 0;
+      return {
+        key: ch.key,
+        id: ch.id,
+        novelId: ch.novelId,
+        mediaType: ch.mediaType === 'webtoon' ? 'webtoon' : 'novel',
+        mergeKey: ch.mergeKey,
+        chapterNum: ch.chapterNum,
+        sortOrder: ch.sortOrder,
+        title: ch.title,
+        summary: ch.summary || '',
+        sourceUrl: ch.sourceUrl || '',
+        partCount: Number.isInteger(ch.partCount) ? ch.partCount : null,
+        receivedPartsCount: Array.isArray(ch.receivedParts) ? ch.receivedParts.length : null,
+        paraCount: typeof ch.paraCount === 'number' ? ch.paraCount : legacyCount,
+        createdAt: ch.createdAt,
+        updatedAt: ch.updatedAt
+      };
     });
     return items.sort(compareChapters);
   }
 
   async function listChaptersByNovelFull(novelId) {
     const db = await openDB();
-    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
-    const index = tx.objectStore(STORES.CHAPTERS).index('by_novel');
-    const rows = await reqToPromise(index.getAll(IDBKeyRange.only(novelId)));
-    return rows.sort(compareChapters);
+    const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readonly');
+    const [metas, bodies] = await Promise.all([
+      reqToPromise(tx.objectStore(STORES.CHAPTERS).index('by_novel').getAll(IDBKeyRange.only(novelId))),
+      reqToPromise(tx.objectStore(STORES.CHAPTER_BODIES).index('by_novel').getAll(IDBKeyRange.only(novelId)))
+    ]);
+    await txDone(tx);
+    const bodyMap = new Map();
+    for (const b of bodies || []) {
+      if (b && b.key) bodyMap.set(b.key, b);
+    }
+    return (metas || [])
+      .map((m) => joinChapterMetaAndBody(m, bodyMap.get(m.key)))
+      .sort(compareChapters);
   }
 
   async function getChapter(key) {
     if (!key) return null;
     const db = await openDB();
-    const tx = db.transaction(STORES.CHAPTERS, 'readonly');
-    return reqToPromise(tx.objectStore(STORES.CHAPTERS).get(key));
+    const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readonly');
+    const [meta, body] = await Promise.all([
+      reqToPromise(tx.objectStore(STORES.CHAPTERS).get(key)),
+      reqToPromise(tx.objectStore(STORES.CHAPTER_BODIES).get(key))
+    ]);
+    await txDone(tx);
+    return joinChapterMetaAndBody(meta, body);
   }
 
   async function saveChapter(novelId, chapterInput) {
@@ -1056,39 +1272,46 @@
     const paragraphs = Array.isArray(chapterInput.paragraphs)
       ? chapterInput.paragraphs.map(normalizeParagraphBlock)
       : [];
+    const notes = normalizeNotesList(chapterInput.notes);
 
     const record = {
       key,
       id: chId,
       novelId,
+      mediaType: chapterInput.mediaType === 'webtoon' ? 'webtoon' : 'novel',
       mergeKey,
       chapterNum,
       sortOrder: typeof chapterInput.sortOrder === 'number' ? chapterInput.sortOrder : existingMeta.length,
       title,
       sourceUrl: chapterInput.sourceUrl || '',
       summary: chapterInput.summary || '',
+      ...(notes.length ? { notes } : {}),
       paragraphs,
       contentSig: chapterContentSignature({
         title,
         summary: chapterInput.summary || '',
         sourceUrl: chapterInput.sourceUrl || '',
+        notes,
         paragraphs
       }),
       createdAt: chapterInput.createdAt || now,
       updatedAt: now
     };
 
+    const { meta, body } = splitChapterRecord(record);
     const db = await openDB();
-    const tx = db.transaction(STORES.CHAPTERS, 'readwrite');
-    tx.objectStore(STORES.CHAPTERS).put(record);
+    const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
+    tx.objectStore(STORES.CHAPTERS).put(meta);
+    tx.objectStore(STORES.CHAPTER_BODIES).put(body);
     await txDone(tx);
     return record;
   }
 
   async function deleteChapter(key) {
     const db = await openDB();
-    const tx = db.transaction(STORES.CHAPTERS, 'readwrite');
+    const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
     tx.objectStore(STORES.CHAPTERS).delete(key);
+    tx.objectStore(STORES.CHAPTER_BODIES).delete(key);
     await txDone(tx);
   }
 
@@ -1227,6 +1450,20 @@
     return results;
   }
 
+  async function listFullChaptersByNovelIds(novelIds) {
+    const ids = Array.from(new Set(Array.from(novelIds || []).filter(Boolean)));
+    if (!ids.length) return [];
+    const [metas, bodies] = await Promise.all([
+      listRowsByNovelIds(STORES.CHAPTERS, ids),
+      listRowsByNovelIds(STORES.CHAPTER_BODIES, ids)
+    ]);
+    const bodyMap = new Map();
+    for (const b of bodies) {
+      if (b && b.key) bodyMap.set(b.key, b);
+    }
+    return metas.map((m) => joinChapterMetaAndBody(m, bodyMap.get(m.key)));
+  }
+
   async function mergeLibraryPayload(payload, options = {}) {
     const incomingNovels = extractIncomingNovels(payload, options);
     if (!incomingNovels.length) {
@@ -1238,10 +1475,17 @@
     let glossary;
 
     if (incomingNovels.length > 3) {
-      [chapters, glossary] = await Promise.all([
+      const [metas, bodies, gRows] = await Promise.all([
         getAllFromStore(STORES.CHAPTERS),
+        getAllFromStore(STORES.CHAPTER_BODIES),
         getAllFromStore(STORES.GLOSSARY)
       ]);
+      const bodyMap = new Map();
+      for (const b of bodies || []) {
+        if (b && b.key) bodyMap.set(b.key, b);
+      }
+      chapters = (metas || []).map((m) => joinChapterMetaAndBody(m, bodyMap.get(m.key)));
+      glossary = gRows;
     } else {
       const novelById = new Map(novels.map((n) => [n.id, n]));
       const novelByMediaAndNormTitle = new Map();
@@ -1276,20 +1520,42 @@
       });
 
       [chapters, glossary] = await Promise.all([
-        listRowsByNovelIds(STORES.CHAPTERS, candidateIds),
+        listFullChaptersByNovelIds(candidateIds),
         listRowsByNovelIds(STORES.GLOSSARY, candidateIds)
       ]);
     }
 
     const result = computeLibraryMerge({ novels, chapters, glossary }, incomingNovels);
+    const novelIdsReceivingChapters = new Set(result.chaptersToPut.map((c) => c && c.novelId).filter(Boolean));
+    const novelPutById = new Map();
+    result.novelsToPut.forEach((n) => {
+      const next = novelIdsReceivingChapters.has(n.id) && n.offloaded ? { ...n, offloaded: false } : n;
+      novelPutById.set(n.id, next);
+    });
+    novelIdsReceivingChapters.forEach((nid) => {
+      if (novelPutById.has(nid)) return;
+      const existing = novels.find((n) => n && n.id === nid);
+      if (existing && existing.offloaded) {
+        novelPutById.set(nid, { ...existing, offloaded: false, updatedAt: Date.now() });
+      }
+    });
+
     const db = await openDB();
-    const tx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY], 'readwrite');
+    const tx = db.transaction(
+      [STORES.NOVELS, STORES.CHAPTERS, STORES.CHAPTER_BODIES, STORES.GLOSSARY],
+      'readwrite'
+    );
     const novelStore = tx.objectStore(STORES.NOVELS);
     const chapterStore = tx.objectStore(STORES.CHAPTERS);
+    const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
     const glossaryStore = tx.objectStore(STORES.GLOSSARY);
 
-    result.novelsToPut.forEach((n) => novelStore.put(n));
-    result.chaptersToPut.forEach((c) => chapterStore.put(c));
+    novelPutById.forEach((n) => novelStore.put(n));
+    result.chaptersToPut.forEach((c) => {
+      const { meta, body } = splitChapterRecord(c);
+      chapterStore.put(meta);
+      bodyStore.put(body);
+    });
     result.glossaryToPut.forEach((g) => glossaryStore.put(g));
 
     await txDone(tx);
@@ -1383,6 +1649,7 @@
           mediaType: c.mediaType === 'webtoon' ? 'webtoon' : 'novel',
           sourceUrl: c.sourceUrl || '',
           summary: c.summary || '',
+          ...(Array.isArray(c.notes) && c.notes.length ? { notes: c.notes } : {}),
           paragraphs: c.paragraphs || [],
           createdAt: c.createdAt || Date.now()
         }))
@@ -1483,6 +1750,7 @@
         mediaType: c.mediaType === 'webtoon' ? 'webtoon' : 'novel',
         sourceUrl: c.sourceUrl || '',
         summary: c.summary || '',
+        ...(Array.isArray(c.notes) && c.notes.length ? { notes: c.notes } : {}),
         paragraphs: Array.isArray(c.paragraphs) ? c.paragraphs : [],
         createdAt: c.createdAt
       })),
@@ -1666,17 +1934,29 @@
 
     const db = await openDB();
     const tx = db.transaction(
-      [STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      [
+        STORES.NOVELS,
+        STORES.CHAPTERS,
+        STORES.CHAPTER_BODIES,
+        STORES.GLOSSARY,
+        STORES.PROGRESS,
+        STORES.SYNC_MANIFEST
+      ],
       'readwrite'
     );
     const novelStore = tx.objectStore(STORES.NOVELS);
     const chapterStore = tx.objectStore(STORES.CHAPTERS);
+    const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
     const glossaryStore = tx.objectStore(STORES.GLOSSARY);
     const progressStore = tx.objectStore(STORES.PROGRESS);
     const manifestStore = tx.objectStore(STORES.SYNC_MANIFEST);
 
     novelStore.put(res.mergedTargetNovel);
-    res.chaptersToPut.forEach((c) => chapterStore.put(c));
+    res.chaptersToPut.forEach((c) => {
+      const { meta, body } = splitChapterRecord(c);
+      chapterStore.put(meta);
+      bodyStore.put(body);
+    });
     res.glossaryToPut.forEach((g) => glossaryStore.put(g));
     progressStore.put(res.mergedProgress);
     res.manifestToPut.forEach((m) => manifestStore.put(m));
@@ -1699,7 +1979,11 @@
         req.onerror = () => reject(req.error);
       });
 
-    await Promise.all([deleteByNovel(chapterStore), deleteByNovel(glossaryStore)]);
+    await Promise.all([
+      deleteByNovel(chapterStore),
+      deleteByNovel(bodyStore),
+      deleteByNovel(glossaryStore)
+    ]);
     await txDone(tx);
     return res.summary;
   }
@@ -1805,7 +2089,14 @@
     });
   }
 
-  async function repairMixedMediaLibrary() {
+  async function repairMixedMediaLibrary(options = {}) {
+    if (!options.force) {
+      const doneVer = await getSetting('mixedMediaRepairVersion', 0);
+      if (doneVer >= REPAIR_VERSION) {
+        return { skipped: true, repairedCount: 0, deletedBrokenChapters: 0, clearedManifestCount: 0 };
+      }
+    }
+
     const db = await openDB();
     const scanTx = db.transaction([STORES.NOVELS, STORES.CHAPTERS, STORES.SYNC_MANIFEST], 'readonly');
     const scanNovelStore = scanTx.objectStore(STORES.NOVELS);
@@ -1823,13 +2114,18 @@
         }
         const ch = cursor.value;
         if (ch && ch.key) {
-          const paras = Array.isArray(ch.paragraphs) ? ch.paragraphs : [];
-          const nonBlank = paras.filter((p) => p && p.type !== 'blank');
-          const hasValidWebtoonImages = nonBlank.some(
-            (blk) => blk.type === 'image' && /^data:image\//i.test(String(blk.src || '').trim())
-          );
-          const isBrokenImage = isBrokenImageOnlyChapter(ch);
-          const isWebtoon = !isBrokenImage && isWebtoonChapterRecord(ch);
+          const hasLegacyParas = Array.isArray(ch.paragraphs);
+          const paras = hasLegacyParas ? ch.paragraphs : [];
+          const nonBlank = hasLegacyParas ? paras.filter((p) => p && p.type !== 'blank') : [];
+          const hasValidWebtoonImages = hasLegacyParas
+            ? nonBlank.some((blk) => blk.type === 'image' && /^data:image\//i.test(String(blk.src || '').trim()))
+            : Boolean(ch.hasValidWebtoonImages);
+          const isBrokenImage = hasLegacyParas ? isBrokenImageOnlyChapter(ch) : Boolean(ch.isBrokenImage);
+          const isWebtoon =
+            !isBrokenImage &&
+            (ch.mediaType === 'webtoon' ||
+              (Number.isInteger(ch.partCount) && ch.partCount > 1) ||
+              (hasLegacyParas ? isWebtoonParagraphList(paras) : false));
           const chapterNum =
             Number.isInteger(ch.chapterNum) ? ch.chapterNum : extractChapterNumber(ch.title, ch.id);
           chapterMetas.push({
@@ -1845,7 +2141,7 @@
             isWebtoon,
             isBrokenImage,
             hasValidWebtoonImages,
-            paraCount: nonBlank.length
+            paraCount: hasLegacyParas ? nonBlank.length : Number(ch.paraCount || 0)
           });
         }
         cursor.continue();
@@ -2023,6 +2319,7 @@
         repairedCount++;
       } else if (
         chList.length === 0 &&
+        !novel.offloaded &&
         (brokenNovelIds.has(novel.id) || isWebtoonId || hasWebtoonTitleSuffix(novel.title))
       ) {
         // Empty shell / corrupted webtoon entry with no remaining valid chapters
@@ -2127,15 +2424,19 @@
 
     if (hasPrimaryMutations) {
       const tx = db.transaction(
-        [STORES.NOVELS, STORES.CHAPTERS, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+        [STORES.NOVELS, STORES.CHAPTERS, STORES.CHAPTER_BODIES, STORES.PROGRESS, STORES.SYNC_MANIFEST],
         'readwrite'
       );
       const novelStore = tx.objectStore(STORES.NOVELS);
       const chapterStore = tx.objectStore(STORES.CHAPTERS);
+      const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
       const progressStore = tx.objectStore(STORES.PROGRESS);
       const manifestStore = tx.objectStore(STORES.SYNC_MANIFEST);
 
-      brokenChapterKeys.forEach((k) => chapterStore.delete(k));
+      brokenChapterKeys.forEach((k) => {
+        chapterStore.delete(k);
+        bodyStore.delete(k);
+      });
       novelsToPutMap.forEach((n) => novelStore.put(n));
       novelIdsToDelete.forEach((nid) => novelStore.delete(nid));
       progressIdsToDelete.forEach((nid) => progressStore.delete(nid));
@@ -2146,29 +2447,43 @@
 
     // Move or upgrade individual chapters one at a time to keep mobile RAM low
     for (const mv of chapterMoves) {
-      const mvTx = db.transaction(STORES.CHAPTERS, 'readwrite');
+      const mvTx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
       const store = mvTx.objectStore(STORES.CHAPTERS);
-      const [srcCh, existingCh] = await Promise.all([
+      const bodyStore = mvTx.objectStore(STORES.CHAPTER_BODIES);
+      const [srcMeta, srcBody, existingMeta] = await Promise.all([
         reqToPromise(store.get(mv.oldKey)),
+        reqToPromise(bodyStore.get(mv.oldKey)),
         mv.newKey !== mv.oldKey ? reqToPromise(store.get(mv.newKey)) : Promise.resolve(null)
       ]);
-      if (srcCh) {
-        if (mv.newKey !== mv.oldKey) store.delete(mv.oldKey);
-        const existingLen = Array.isArray(existingCh?.paragraphs) ? existingCh.paragraphs.length : 0;
-        const srcLen = Array.isArray(srcCh.paragraphs) ? srcCh.paragraphs.length : 0;
+      if (srcMeta) {
+        if (mv.newKey !== mv.oldKey) {
+          store.delete(mv.oldKey);
+          bodyStore.delete(mv.oldKey);
+        }
+        const existingLen = existingMeta
+          ? (typeof existingMeta.paraCount === 'number'
+              ? existingMeta.paraCount
+              : Array.isArray(existingMeta.paragraphs) ? existingMeta.paragraphs.length : 0)
+          : 0;
+        const srcLen = typeof srcMeta.paraCount === 'number'
+          ? srcMeta.paraCount
+          : Array.isArray(srcBody?.paragraphs) ? srcBody.paragraphs.length : 0;
         const existingIsBetter =
-          existingCh &&
-          existingCh.key !== mv.oldKey &&
-          (((existingCh.partCount || 0) > 1 && !(srcCh.partCount > 1)) || existingLen >= srcLen);
+          existingMeta &&
+          existingMeta.key !== mv.oldKey &&
+          (((existingMeta.partCount || 0) > 1 && !(srcMeta.partCount > 1)) || existingLen >= srcLen);
         if (!existingIsBetter) {
-          store.put({
-            ...srcCh,
+          const full = joinChapterMetaAndBody(srcMeta, srcBody);
+          const { meta, body } = splitChapterRecord({
+            ...full,
             key: mv.newKey,
             novelId: mv.targetWebtoonId,
             mediaType: 'webtoon',
             mergeKey: mv.mergeKey,
             updatedAt: now
           });
+          store.put(meta);
+          bodyStore.put(body);
         }
       }
       await txDone(mvTx);
@@ -2183,6 +2498,8 @@
       }
       await txDone(flTx);
     }
+
+    await setSetting('mixedMediaRepairVersion', REPAIR_VERSION);
 
     return {
       repairedCount,
@@ -2201,11 +2518,19 @@
   async function clearLocalLibrary() {
     const db = await openDB();
     const tx = db.transaction(
-      [STORES.NOVELS, STORES.CHAPTERS, STORES.GLOSSARY, STORES.PROGRESS, STORES.SYNC_MANIFEST],
+      [
+        STORES.NOVELS,
+        STORES.CHAPTERS,
+        STORES.CHAPTER_BODIES,
+        STORES.GLOSSARY,
+        STORES.PROGRESS,
+        STORES.SYNC_MANIFEST
+      ],
       'readwrite'
     );
     tx.objectStore(STORES.NOVELS).clear();
     tx.objectStore(STORES.CHAPTERS).clear();
+    tx.objectStore(STORES.CHAPTER_BODIES).clear();
     tx.objectStore(STORES.GLOSSARY).clear();
     tx.objectStore(STORES.PROGRESS).clear();
     tx.objectStore(STORES.SYNC_MANIFEST).clear();
@@ -2248,8 +2573,11 @@
     extractChapterNumber,
     isGenericChapterTitle,
     buildChapterMergeKey,
+    normalizeNotesList,
     normalizeParagraphBlock,
     normalizeChapterInput,
+    splitChapterRecord,
+    joinChapterMetaAndBody,
     isWebtoonParagraphList,
     isBrokenImageOnlyChapter,
     chapterContentSignature,
@@ -2262,6 +2590,8 @@
     getNovel,
     saveNovel,
     deleteNovel,
+    offloadNovelChapters,
+    migrateChapterBodiesIfNeeded,
     listChaptersMeta,
     getChapter,
     saveChapter,

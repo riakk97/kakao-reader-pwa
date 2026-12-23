@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" />
-  <link rel="stylesheet" href="./styles.css?v=1.5.8" />
+  <link rel="stylesheet" href="./styles.css?v=1.6.0" />
 </head>
 <body data-theme="light">
   <div class="app-shell">
@@ -50,6 +50,10 @@
           <button id="btn-sidebar-merge-novel" class="section-action-btn hidden" type="button" title="將目前作品合併至其他作品">
             <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
             <span>合併至…</span>
+          </button>
+          <button id="btn-sidebar-offload-novel" class="section-action-btn hidden" type="button" title="移除本機下載以釋放空間（保留進度與書籤）">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/></svg>
+            <span>移除下載</span>
           </button>
           <button id="btn-sidebar-delete-novel" class="section-action-btn section-action-danger hidden" type="button" title="刪除此作品">
             <span>刪除此作品</span>
@@ -123,9 +127,9 @@
         </nav>
 
         <div class="topbar-right">
-          <button id="btn-cloud-sync" class="btn btn-sm btn-secondary topbar-sync-btn" title="掃描雲端更新（Google Drive / GAS）" aria-label="掃描雲端更新">
+          <button id="btn-cloud-sync" class="btn btn-sm btn-secondary topbar-sync-btn" title="刷新雲端書架（不自動下載正文）" aria-label="刷新雲端書架">
             <svg class="ui-ico ui-ico-sm sync-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/><path d="M12 12v5"/><path d="m9.5 14.5 2.5 2.5 2.5-2.5"/></svg>
-            <span class="topbar-sync-label">掃描雲端更新</span>
+            <span class="topbar-sync-label">刷新書架</span>
           </button>
           <button id="btn-topbar-import" class="icon-btn" title="匯入 JSON（增量合併）" aria-label="匯入 JSON">
             <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
@@ -234,6 +238,12 @@
               </div>
             </article>
           </div>
+        </div>
+
+        <div id="reader-page-scrubber" class="reader-page-scrubber hidden" aria-label="快速跳頁">
+          <span id="reader-scrubber-label" class="scrubber-label">1 / 1</span>
+          <input id="reader-page-range" class="scrubber-range" type="range" min="1" max="1" step="1" value="1" aria-label="跳至頁數" />
+          <span id="reader-scrubber-pct" class="scrubber-pct">0%</span>
         </div>
 
         <div id="reader-page-status" class="reader-page-status hidden" aria-live="polite"></div>
@@ -397,6 +407,18 @@
           </select>
         </div>
 
+        <div class="typo-row">
+          <div class="typo-label-row">
+            <span>主題配色</span>
+          </div>
+          <div class="segmented-control theme-segmented-control" role="group" aria-label="主題配色">
+            <button id="btn-theme-auto" class="seg-btn" type="button" data-theme-pref="auto">跟隨</button>
+            <button id="btn-theme-light" class="seg-btn active" type="button" data-theme-pref="light">淺白</button>
+            <button id="btn-theme-sepia" class="seg-btn seg-btn-sepia" type="button" data-theme-pref="sepia">暖紙</button>
+            <button id="btn-theme-dark" class="seg-btn" type="button" data-theme-pref="dark">深色</button>
+          </div>
+        </div>
+
         <div class="typo-actions-row">
           <button id="sheet-theme-toggle" class="btn btn-secondary">
             <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -504,7 +526,7 @@
       </div>
       <div class="modal-footer" style="justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
         <div class="inline-row" style="gap: 8px; align-items: center;">
-          <span id="app-version-label" class="muted" style="font-size: 12.5px;">v1.5.3</span>
+          <span id="app-version-label" class="muted" style="font-size: 12.5px;">v1.6.0</span>
           <button id="btn-force-app-update" class="btn btn-sm btn-ghost" type="button">檢查更新</button>
         </div>
         <button id="btn-save-settings" class="btn btn-primary">儲存設定</button>
@@ -610,14 +632,30 @@
     </div>
   </div>
 
+  <!-- Inline Translation Note Popover -->
+  <div id="note-popover-backdrop" class="modal-backdrop sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="翻譯註解">
+    <div id="note-popover-card" class="bottom-sheet note-popover-card">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h2 id="note-popover-title">翻譯註解</h2>
+        <button id="btn-close-note-popover" class="icon-btn" type="button" aria-label="關閉註解">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body">
+        <p id="note-popover-text" class="note-popover-text"></p>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden File Inputs -->
   <input id="input-import-library" type="file" accept=".json,application/json" multiple hidden />
   <input id="input-import-progress" type="file" accept=".json,application/json" hidden />
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./db.js?v=1.5.8"></script>
-  <script src="./sync.js?v=1.5.8"></script>
-  <script src="./app.js?v=1.5.8"></script>
+  <script src="./db.js?v=1.6.0"></script>
+  <script src="./sync.js?v=1.6.0"></script>
+  <script src="./app.js?v=1.6.0"></script>
 </body>
 </html>
