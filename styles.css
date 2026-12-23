@@ -24,6 +24,7 @@
   --reader-font-size: 18px;
   --reader-line-height: 1.95;
   --reader-pad-x: 48px;
+  --reader-pad-y: 24px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -617,7 +618,7 @@ body {
   max-width: 780px;
   width: 100%;
   margin: 22px auto 32px;
-  padding: 36px var(--reader-pad-x) 54px;
+  padding: calc(var(--reader-pad-y, 24px) + 12px) var(--reader-pad-x) calc(var(--reader-pad-y, 24px) + 30px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -648,7 +649,7 @@ body {
   max-width: 820px;
   margin: 0 auto;
   overflow: hidden;
-  padding: 20px var(--reader-pad-x, 42px) 14px;
+  padding: var(--reader-pad-y, 24px) var(--reader-pad-x, 42px);
   position: relative;
   touch-action: pan-y;
   user-select: none;
@@ -1846,12 +1847,16 @@ textarea {
     border-right: none;
     border-top: none;
     box-shadow: none;
-    padding: 18px var(--reader-pad-x, 18px) 28px;
+    padding: var(--reader-pad-y, 24px) var(--reader-pad-x, 18px) calc(var(--reader-pad-y, 24px) + 10px);
     height: auto;
   }
 
   #tab-reader.paged-mode .reader-viewport {
-    padding: 14px var(--reader-pad-x, 18px) 10px;
+    padding: var(--reader-pad-y, 24px) var(--reader-pad-x, 18px);
+  }
+
+  body.immersive-active #tab-reader.paged-mode .reader-viewport {
+    padding-top: calc(var(--safe-top) + var(--reader-pad-y, 24px));
   }
 
   #tab-reader.paged-mode .reader-page-status {

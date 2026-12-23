@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.6.2';
+  const APP_VERSION = 'v1.6.3';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -10,6 +10,7 @@
     fontSize: 18,
     lineHeight: 1.95,
     padX: 18,
+    padY: 24,
     readingMode: 'zh-only',
     readingLayout: 'paged',
     sortDesc: false,
@@ -121,6 +122,8 @@
     sheetLhRange: document.getElementById('sheet-lh-range'),
     sheetPadVal: document.getElementById('sheet-pad-val'),
     sheetPadRange: document.getElementById('sheet-pad-range'),
+    sheetPadYVal: document.getElementById('sheet-pad-y-val'),
+    sheetPadYRange: document.getElementById('sheet-pad-y-range'),
     sheetReadingMode: document.getElementById('sheet-reading-mode'),
     settingsModal: document.getElementById('settings-modal'),
     storageStatusPill: document.getElementById('storage-status-pill'),
@@ -342,7 +345,9 @@
     rootStyle.setProperty('--reader-font-size', `${uiSettings.fontSize}px`);
     rootStyle.setProperty('--reader-line-height', String(uiSettings.lineHeight));
     const desktopPad = isMobileViewport() ? uiSettings.padX : Math.max(28, uiSettings.padX + 24);
+    const padY = Number.isFinite(Number(uiSettings.padY)) ? Number(uiSettings.padY) : DEFAULT_UI.padY;
     rootStyle.setProperty('--reader-pad-x', `${desktopPad}px`);
+    rootStyle.setProperty('--reader-pad-y', `${padY}px`);
 
     if (el.btnFontSans) el.btnFontSans.classList.toggle('active', fontKey === 'sans');
     if (el.btnFontSerif) el.btnFontSerif.classList.toggle('active', fontKey === 'serif');
@@ -355,6 +360,8 @@
     el.sheetLhRange.value = String(uiSettings.lineHeight);
     el.sheetPadVal.textContent = `${uiSettings.padX}px`;
     el.sheetPadRange.value = String(uiSettings.padX);
+    if (el.sheetPadYVal) el.sheetPadYVal.textContent = `${padY}px`;
+    if (el.sheetPadYRange) el.sheetPadYRange.value = String(padY);
     el.sheetReadingMode.value = uiSettings.readingMode;
     el.btnSortChapters.innerHTML = `${iconSvg('sort', 'ui-ico-sm')}<span>${uiSettings.sortDesc ? '倒序' : '正序'}</span>`;
     applyPagedModeClass();
@@ -2947,12 +2954,20 @@
         requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
       }
     });
+    el.sheetPadYRange?.addEventListener('input', async (e) => {
+      uiSettings.padY = Number(e.target.value);
+      await persistUiSettings();
+      if (isPagedMode()) {
+        requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
+      }
+    });
 
     document.getElementById('sheet-reset-typo').addEventListener('click', async () => {
       uiSettings.fontFamily = DEFAULT_UI.fontFamily;
       uiSettings.fontSize = DEFAULT_UI.fontSize;
       uiSettings.lineHeight = DEFAULT_UI.lineHeight;
       uiSettings.padX = DEFAULT_UI.padX;
+      uiSettings.padY = DEFAULT_UI.padY;
       uiSettings.readingMode = DEFAULT_UI.readingMode;
       uiSettings.readingLayout = DEFAULT_UI.readingLayout;
       await persistUiSettings();
