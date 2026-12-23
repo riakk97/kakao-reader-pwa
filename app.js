@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.6.1';
+  const APP_VERSION = 'v1.6.2';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -46,6 +46,7 @@
     currentPage: 0,
     totalPages: 1,
     colWidth: 0,
+    colHeight: 0,
     colGap: 24,
     stride: 0
   };
@@ -513,6 +514,7 @@
       currentPage: 0,
       totalPages,
       colWidth: W,
+      colHeight: H,
       colGap: G,
       stride
     };
@@ -1137,11 +1139,23 @@
     }
 
     if (!list.length) {
+      const canRefreshWebtoon =
+        libraryFilter === 'webtoon' && Boolean(cloudSyncSettings.gasUrl && cloudSyncSettings.token);
       el.libraryGrid.innerHTML = `
         <div class="card library-empty-card">
-          <p class="hint">目前篩選或搜尋條件下沒有符合的作品。</p>
+          <p class="hint">${canRefreshWebtoon ? '目前書庫尚未載入條漫，點下方按鈕刷新雲端書架即可瀏覽並下載。' : '目前篩選或搜尋條件下沒有符合的作品。'}</p>
+          ${
+            canRefreshWebtoon
+              ? `<div class="inline-row wrap-row" style="justify-content:center;margin-top:12px;">
+                  <button id="btn-lib-filter-refresh" class="btn btn-primary" type="button">${iconSvg('cloudSync', 'ui-ico-sm')}<span>刷新雲端書架</span></button>
+                </div>`
+              : ''
+          }
         </div>
       `;
+      el.libraryGrid.querySelector('#btn-lib-filter-refresh')?.addEventListener('click', () => {
+        refreshCloudCatalogAction({ force: false });
+      });
       return;
     }
 
@@ -1206,6 +1220,11 @@
         metaText = book.isOffloaded ? `已移除本機下載${sizeLabel}` : `尚未下載${sizeLabel}`;
         statusBadgeHtml = '<span class="library-cloud-badge">雲端</span>';
         const canDownload = pendingCount > 0;
+        const canRefreshAndDownload =
+          !canDownload &&
+          cloudHint > 0 &&
+          Boolean(cloudSyncSettings.gasUrl && cloudSyncSettings.token) &&
+          (!cloudCatalog?.scannedAt || !(cloudCatalog?.files?.length));
         actionRowHtml = canDownload
           ? `
             <div class="library-card-action-row">
@@ -1214,11 +1233,19 @@
               </button>
             </div>
           `
-          : `
-            <div class="library-card-action-row">
-              <span class="hint" style="font-size:11.5px;width:100%;text-align:center;">尚無雲端譯檔</span>
-            </div>
-          `;
+          : canRefreshAndDownload
+            ? `
+              <div class="library-card-action-row">
+                <button class="btn btn-sm btn-primary library-dl-btn" type="button" data-dl-book="${escapeHtml(book.bookKey)}">
+                  ${iconSvg('cloudSync', 'ui-ico-sm')}<span>刷新並下載</span>
+                </button>
+              </div>
+            `
+            : `
+              <div class="library-card-action-row">
+                <span class="hint" style="font-size:11.5px;width:100%;text-align:center;">尚無雲端譯檔</span>
+              </div>
+            `;
       }
 
       card.innerHTML = `
@@ -1237,16 +1264,47 @@
         </div>
       `;
 
+      const refreshAndDownloadBook = async () => {
+        if (cloudSyncRunning) {
+          showToast('正在刷新雲端書架，請稍候再點一次');
+          return;
+        }
+        const ok = await refreshCloudCatalogAction({ force: false, silent: false });
+        if (!ok) return;
+        const refreshedBooks = getUnifiedBooks();
+        const targetNormTitle = ReaderDB.normalizeTitle(book.title);
+        const refreshedBook =
+          refreshedBooks.find((b) => b.bookKey === book.bookKey) ||
+          refreshedBooks.find(
+            (b) =>
+              b.mediaType === book.mediaType &&
+              ((book.novelId && b.novelId === book.novelId) ||
+                (targetNormTitle && ReaderDB.normalizeTitle(b.title) === targetNormTitle))
+          ) ||
+          null;
+        if (refreshedBook && refreshedBook.pendingFiles.length > 0) {
+          await downloadCloudBookAction(refreshedBook);
+        } else {
+          showToast('刷新後仍未找到對應的雲端章節檔案');
+        }
+      };
+
       const dlBtn = card.querySelector('[data-dl-book]');
       dlBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
-        downloadCloudBookAction(book);
+        if (!isDownloaded && pendingCount === 0 && (book.cloudEpisodeHint || 0) > 0) {
+          refreshAndDownloadBook();
+        } else {
+          downloadCloudBookAction(book);
+        }
       });
 
       const onCardActivate = async () => {
         if (!isDownloaded) {
           if (pendingCount > 0) {
             downloadCloudBookAction(book);
+          } else if ((book.cloudEpisodeHint || 0) > 0 && cloudSyncSettings.gasUrl && cloudSyncSettings.token) {
+            await refreshAndDownloadBook();
           } else {
             showToast('這部作品尚未在雲端找到可下載的章節檔案');
           }
@@ -2228,16 +2286,18 @@
     setSyncBanner(busy, bannerText);
   }
 
-  async function refreshCloudCatalogAction({ force = false } = {}) {
-    if (cloudSyncRunning) return;
+  async function refreshCloudCatalogAction({ force = false, silent = false } = {}) {
+    if (cloudSyncRunning) return false;
     const gasUrl = String(cloudSyncSettings.gasUrl || '').trim();
     const token = String(cloudSyncSettings.token || '').trim();
     if (!gasUrl || !token) {
-      showToast('請先設定 GAS Web App 網址與存取密鑰（Token）');
-      await openSettingsModal();
-      if (!gasUrl) el.settingGasUrl.focus();
-      else el.settingGasToken?.focus();
-      return;
+      if (!silent) {
+        showToast('請先設定 GAS Web App 網址與存取密鑰（Token）');
+        await openSettingsModal();
+        if (!gasUrl) el.settingGasUrl.focus();
+        else el.settingGasToken?.focus();
+      }
+      return false;
     }
 
     setCloudSyncBusy(true, force ? '強制刷新雲端書架中…' : '正在刷新雲端書架…');
@@ -2261,16 +2321,22 @@
         el.cloudSyncMetaText.textContent = `本機同步紀錄：${localManifestCache.length} 個檔案`;
       }
 
-      const books = getUnifiedBooks();
-      const cloudNewCount = books.filter((b) => !b.isDownloaded && b.pendingFiles.length > 0).length;
-      const updateCount = books.filter((b) => b.isDownloaded && b.pendingFiles.length > 0).length;
-      const parts = ['已刷新書架'];
-      if (res.trackerUpdated) parts.push('已更新封面與追更');
-      if (cloudNewCount) parts.push(`雲端未載 ${cloudNewCount} 部`);
-      if (updateCount) parts.push(`${updateCount} 部有新話`);
-      showToast(parts.join('・'), 3600);
+      if (!silent) {
+        const books = getUnifiedBooks();
+        const cloudNewCount = books.filter((b) => !b.isDownloaded && b.pendingFiles.length > 0).length;
+        const updateCount = books.filter((b) => b.isDownloaded && b.pendingFiles.length > 0).length;
+        const parts = ['已刷新書架'];
+        if (res.trackerUpdated) parts.push('已更新封面與追更');
+        if (cloudNewCount) parts.push(`雲端未載 ${cloudNewCount} 部`);
+        if (updateCount) parts.push(`${updateCount} 部有新話`);
+        showToast(parts.join('・'), 3600);
+      }
+      return true;
     } catch (err) {
-      showToast(`刷新書架失敗：${err.message}`, 4500);
+      if (!silent) {
+        showToast(`刷新書架失敗：${err.message}`, 4500);
+      }
+      return false;
     } finally {
       setCloudSyncBusy(false);
     }
@@ -3163,6 +3229,23 @@
       }
     });
 
+    if (typeof ResizeObserver === 'function' && el.readerPagerTrack) {
+      let trackResizeRaf = 0;
+      const pagerResizeObserver = new ResizeObserver(() => {
+        if (!isPagedMode() || !el.tabReader.classList.contains('active')) return;
+        const W = Math.max(200, Math.floor(el.readerPagerTrack.clientWidth));
+        const H = Math.max(200, Math.floor(el.readerPagerTrack.clientHeight));
+        if (Math.abs(W - pageState.colWidth) >= 1 || Math.abs(H - pageState.colHeight) >= 1) {
+          if (trackResizeRaf) cancelAnimationFrame(trackResizeRaf);
+          trackResizeRaf = requestAnimationFrame(() => {
+            trackResizeRaf = 0;
+            recalcPagination({ preserveRatio: true, animate: false });
+          });
+        }
+      });
+      pagerResizeObserver.observe(el.readerPagerTrack);
+    }
+
     if (document.fonts && typeof document.fonts.addEventListener === 'function') {
       document.fonts.addEventListener('loadingdone', () => {
         if (isPagedMode() && uiSettings.fontFamily === 'serif') {
@@ -3583,6 +3666,15 @@
     switchTab('library', { historyAction: 'none' });
     syncHistoryState('replace', 'library');
     renderTrackerTab();
+
+    // Auto-refresh lightweight cloud catalog on startup when empty (never downloads chapter bodies)
+    if (
+      cloudSyncSettings.gasUrl &&
+      cloudSyncSettings.token &&
+      (!Array.isArray(cloudCatalog?.files) || cloudCatalog.files.length === 0)
+    ) {
+      refreshCloudCatalogAction({ force: false, silent: true }).catch(() => {});
+    }
 
     // Update waitfree countdowns in place every 30s without collapsing open details
     setInterval(() => {

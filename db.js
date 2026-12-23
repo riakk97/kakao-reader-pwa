@@ -1205,20 +1205,24 @@
       });
       await txDone(scanTx);
 
-      const BATCH = 5;
-      for (let i = 0; i < legacyKeys.length; i += BATCH) {
-        const slice = legacyKeys.slice(i, i + BATCH);
+      for (const k of legacyKeys) {
         const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
         const metaStore = tx.objectStore(STORES.CHAPTERS);
         const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
-        for (const k of slice) {
-          const full = await reqToPromise(metaStore.get(k));
-          if (!full) continue;
-          const { meta, body } = splitChapterRecord(full);
-          bodyStore.put(body);
-          metaStore.put(meta);
-          migratedCount++;
-        }
+        await new Promise((resolve, reject) => {
+          const req = metaStore.get(k);
+          req.onsuccess = () => {
+            const full = req.result;
+            if (full) {
+              const { meta, body } = splitChapterRecord(full);
+              bodyStore.put(body);
+              metaStore.put(meta);
+              migratedCount++;
+            }
+            resolve();
+          };
+          req.onerror = () => reject(req.error);
+        });
         await txDone(tx);
       }
 
@@ -1249,19 +1253,28 @@
       });
       await txDone(scanTx);
 
-      const BATCH = 20;
+      const BATCH = 10;
       for (let i = 0; i < keysToCompact.length; i += BATCH) {
         const slice = keysToCompact.slice(i, i + BATCH);
         const tx = db.transaction(STORES.CHAPTERS, 'readwrite');
         const metaStore = tx.objectStore(STORES.CHAPTERS);
-        for (const k of slice) {
-          const meta = await reqToPromise(metaStore.get(k));
-          if (!meta || typeof meta.contentSig !== 'string') continue;
-          if (meta.contentSig.length > 64 && !meta.contentSig.startsWith('h64:')) {
-            metaStore.put({ ...meta, contentSig: compactContentSig(meta.contentSig) });
-            compactedCount++;
-          }
-        }
+        await Promise.all(
+          slice.map(
+            (k) =>
+              new Promise((resolve, reject) => {
+                const req = metaStore.get(k);
+                req.onsuccess = () => {
+                  const meta = req.result;
+                  if (meta && typeof meta.contentSig === 'string' && meta.contentSig.length > 64 && !meta.contentSig.startsWith('h64:')) {
+                    metaStore.put({ ...meta, contentSig: compactContentSig(meta.contentSig) });
+                    compactedCount++;
+                  }
+                  resolve();
+                };
+                req.onerror = () => reject(req.error);
+              })
+          )
+        );
         await txDone(tx);
       }
 
@@ -1308,7 +1321,6 @@
       reqToPromise(tx.objectStore(STORES.CHAPTERS).index('by_novel').getAll(IDBKeyRange.only(novelId))),
       reqToPromise(tx.objectStore(STORES.CHAPTER_BODIES).index('by_novel').getAll(IDBKeyRange.only(novelId)))
     ]);
-    await txDone(tx);
     const bodyMap = new Map();
     for (const b of bodies || []) {
       if (b && b.key) bodyMap.set(b.key, b);
@@ -1326,7 +1338,6 @@
       reqToPromise(tx.objectStore(STORES.CHAPTERS).get(key)),
       reqToPromise(tx.objectStore(STORES.CHAPTER_BODIES).get(key))
     ]);
-    await txDone(tx);
     return joinChapterMetaAndBody(meta, body);
   }
 

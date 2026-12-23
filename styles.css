@@ -1856,7 +1856,6 @@ textarea {
 
   #tab-reader.paged-mode .reader-page-status {
     margin-bottom: calc(59px + var(--safe-bottom));
-    transition: margin-bottom 0.2s ease;
   }
 
   body.immersive-active #tab-reader.paged-mode .reader-page-status {
@@ -3148,7 +3147,7 @@ body[data-theme="sepia"] .webtoon-canvas {
     pointer-events: none;
   }
 
-  body:not(.immersive-active) #tab-reader.paged-mode .reader-page-status {
+  body:not(.immersive-active) #tab-reader.paged-mode .reader-page-scrubber:not(.hidden) + .reader-page-status {
     margin-bottom: calc(95px + var(--safe-bottom));
   }
 }

@@ -757,6 +757,8 @@
     const base = String(fileName || '')
       .normalize('NFC')
       .replace(/\.json$/i, '')
+      .replace(/_pwa_p\d+$/i, '')
+      .replace(/[_\-\s]*(?:繁中|翻譯|譯本|zh)$/i, '')
       .trim();
     if (!base) return '';
     const stripped = base
@@ -1638,8 +1640,11 @@
     const rawName = String(fileMeta.name || '').normalize('NFC').trim().split(/[\\/]/).pop() || '';
     const normName = ReaderDB.normalizeTitle(rawName.replace(/\.json$/i, ''));
     const rawFolder = String(fileMeta.folder || '').normalize('NFC').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const folderSegments = rawFolder ? rawFolder.split('/').filter(Boolean) : [];
     const leafFolder = normalizeFolderName(rawFolder);
+    const parentFolder = folderSegments.length >= 2 ? folderSegments[folderSegments.length - 2] : '';
     const cleanFolder = cleanFolderForTitle(leafFolder);
+    const cleanParentFolder = cleanFolderForTitle(parentFolder);
 
     for (const tn of pool) {
       if (tn.preloadJson) {
@@ -1650,13 +1655,27 @@
       for (const f of folders) {
         const nf = String(f || '').normalize('NFC').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
         if (!nf) continue;
-        if (rawFolder && (rawFolder === nf || rawFolder.endsWith('/' + nf))) return tn;
+        if (
+          rawFolder &&
+          (rawFolder === nf ||
+            rawFolder.endsWith('/' + nf) ||
+            rawFolder.startsWith(nf + '/') ||
+            rawFolder.includes('/' + nf + '/'))
+        ) {
+          return tn;
+        }
         const lf = normalizeFolderName(nf);
-        if (leafFolder && lf && leafFolder === lf) return tn;
+        if (lf && (leafFolder === lf || folderSegments.includes(lf))) return tn;
       }
     }
 
-    const candidates = [cleanFolder, leafFolder, inferTitleFromFileName(rawName)].filter(Boolean);
+    const candidates = [
+      cleanFolder,
+      leafFolder,
+      cleanParentFolder,
+      parentFolder,
+      inferTitleFromFileName(rawName)
+    ].filter(Boolean);
     const pseudoNovels = pool.map((tn) => ({
       ...tn,
       aliases: [tn.shortTitle, tn.koTitle, ...(Array.isArray(tn.folders) ? tn.folders.map(normalizeFolderName) : [])].filter(Boolean)
@@ -1802,6 +1821,12 @@
       }
       return bookMap.get(key);
     };
+
+    // 1.5 Seed tracker works that have translated JSONs so cloud bookshelf shows covers even before first manifest scan
+    for (const tn of trackerNovels) {
+      if (!tn || !(Number(tn.jsonCount || 0) > 0)) continue;
+      getOrCreateBookForTracker(tn);
+    }
 
     // 2. Attach remote files to local / tracker / cloud-only books
     for (const file of Array.isArray(remoteFiles) ? remoteFiles : []) {
