@@ -189,15 +189,37 @@
     return out;
   }
 
+  function hashString64(str) {
+    const s = String(str || '');
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return `h64:${s.length}:${(h2 >>> 0).toString(16)}:${(h1 >>> 0).toString(16)}`;
+  }
+
+  function compactContentSig(sig) {
+    const s = String(sig || '');
+    if (!s) return '';
+    if (s.startsWith('h64:') && s.length <= 64) return s;
+    return hashString64(s);
+  }
+
   function chapterContentSignature(ch) {
     const chNotes = normalizeNotesList(ch.notes);
-    return JSON.stringify({
+    const raw = JSON.stringify({
       title: String(ch.title || '').trim(),
       summary: String(ch.summary || '').trim(),
       sourceUrl: String(ch.sourceUrl || '').trim(),
       ...(chNotes.length ? { notes: chNotes } : {}),
       paragraphs: Array.isArray(ch.paragraphs) ? ch.paragraphs.map(normalizeParagraphBlock) : []
     });
+    return hashString64(raw);
   }
 
   function splitChapterRecord(ch) {
@@ -224,7 +246,7 @@
       paraCount: nonBlank.length,
       hasValidWebtoonImages,
       isBrokenImage: brokenImage,
-      contentSig: ch.contentSig || '',
+      contentSig: ch.contentSig ? compactContentSig(ch.contentSig) : '',
       createdAt: ch.createdAt || Date.now(),
       updatedAt: ch.updatedAt || Date.now()
     };
@@ -830,7 +852,9 @@
             paragraphs
           };
           const incomingSig = chapterContentSignature(candidate);
-          const existingSig = existingCh.contentSig || chapterContentSignature(existingCh);
+          const existingSig = existingCh.contentSig
+            ? compactContentSig(existingCh.contentSig)
+            : chapterContentSignature(existingCh);
           if (existingSig !== incomingSig) {
             const updated = {
               ...existingCh,
@@ -1157,49 +1181,94 @@
 
   async function migrateChapterBodiesIfNeeded() {
     const already = await getSetting('chapterBodiesMigratedV3', false);
-    if (already) return { migratedCount: 0, skipped: true };
-
-    const db = await openDB();
-    const legacyKeys = [];
-    const scanTx = db.transaction(STORES.CHAPTERS, 'readonly');
-    await new Promise((resolve, reject) => {
-      const req = scanTx.objectStore(STORES.CHAPTERS).openCursor();
-      req.onsuccess = (e) => {
-        const cursor = e.target.result;
-        if (!cursor) {
-          resolve();
-          return;
-        }
-        const ch = cursor.value;
-        if (ch && ch.key && (Array.isArray(ch.paragraphs) || (ch.parts && typeof ch.parts === 'object'))) {
-          legacyKeys.push(ch.key);
-        }
-        cursor.continue();
-      };
-      req.onerror = () => reject(req.error);
-    });
-    await txDone(scanTx);
-
     let migratedCount = 0;
-    const BATCH = 5;
-    for (let i = 0; i < legacyKeys.length; i += BATCH) {
-      const slice = legacyKeys.slice(i, i + BATCH);
-      const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
-      const metaStore = tx.objectStore(STORES.CHAPTERS);
-      const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
-      for (const k of slice) {
-        const full = await reqToPromise(metaStore.get(k));
-        if (!full) continue;
-        const { meta, body } = splitChapterRecord(full);
-        bodyStore.put(body);
-        metaStore.put(meta);
-        migratedCount++;
+
+    if (!already) {
+      const db = await openDB();
+      const legacyKeys = [];
+      const scanTx = db.transaction(STORES.CHAPTERS, 'readonly');
+      await new Promise((resolve, reject) => {
+        const req = scanTx.objectStore(STORES.CHAPTERS).openCursor();
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          const ch = cursor.value;
+          if (ch && ch.key && (Array.isArray(ch.paragraphs) || (ch.parts && typeof ch.parts === 'object'))) {
+            legacyKeys.push(ch.key);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => reject(req.error);
+      });
+      await txDone(scanTx);
+
+      const BATCH = 5;
+      for (let i = 0; i < legacyKeys.length; i += BATCH) {
+        const slice = legacyKeys.slice(i, i + BATCH);
+        const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
+        const metaStore = tx.objectStore(STORES.CHAPTERS);
+        const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
+        for (const k of slice) {
+          const full = await reqToPromise(metaStore.get(k));
+          if (!full) continue;
+          const { meta, body } = splitChapterRecord(full);
+          bodyStore.put(body);
+          metaStore.put(meta);
+          migratedCount++;
+        }
+        await txDone(tx);
       }
-      await txDone(tx);
+
+      await setSetting('chapterBodiesMigratedV3', true);
     }
 
-    await setSetting('chapterBodiesMigratedV3', true);
-    return { migratedCount, skipped: false };
+    const sigCompacted = await getSetting('contentSigCompactedV161', false);
+    let compactedCount = 0;
+    if (!sigCompacted) {
+      const db = await openDB();
+      const keysToCompact = [];
+      const scanTx = db.transaction(STORES.CHAPTERS, 'readonly');
+      await new Promise((resolve, reject) => {
+        const req = scanTx.objectStore(STORES.CHAPTERS).openCursor();
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          const ch = cursor.value;
+          if (ch && ch.key && typeof ch.contentSig === 'string' && ch.contentSig.length > 64 && !ch.contentSig.startsWith('h64:')) {
+            keysToCompact.push(ch.key);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => reject(req.error);
+      });
+      await txDone(scanTx);
+
+      const BATCH = 20;
+      for (let i = 0; i < keysToCompact.length; i += BATCH) {
+        const slice = keysToCompact.slice(i, i + BATCH);
+        const tx = db.transaction(STORES.CHAPTERS, 'readwrite');
+        const metaStore = tx.objectStore(STORES.CHAPTERS);
+        for (const k of slice) {
+          const meta = await reqToPromise(metaStore.get(k));
+          if (!meta || typeof meta.contentSig !== 'string') continue;
+          if (meta.contentSig.length > 64 && !meta.contentSig.startsWith('h64:')) {
+            metaStore.put({ ...meta, contentSig: compactContentSig(meta.contentSig) });
+            compactedCount++;
+          }
+        }
+        await txDone(tx);
+      }
+
+      await setSetting('contentSigCompactedV161', true);
+    }
+
+    return { migratedCount, compactedCount, skipped: Boolean(already && sigCompacted) };
   }
 
   async function listChaptersMeta(novelId) {
@@ -1352,53 +1421,73 @@
     await txDone(tx);
   }
 
+  function defaultProgressRecord(novelId) {
+    return {
+      novelId,
+      lastChapterKey: null,
+      lastChapterTitle: '',
+      scrollMap: {},
+      bookmarks: [],
+      updatedAt: 0
+    };
+  }
+
   async function getProgress(novelId) {
     if (!novelId) return null;
     const db = await openDB();
     const tx = db.transaction(STORES.PROGRESS, 'readonly');
     const row = await reqToPromise(tx.objectStore(STORES.PROGRESS).get(novelId));
-    return (
-      row || {
-        novelId,
-        lastChapterKey: null,
-        lastChapterTitle: '',
-        scrollMap: {},
-        bookmarks: [],
-        updatedAt: 0
-      }
-    );
+    return row || defaultProgressRecord(novelId);
   }
 
-  async function saveProgressRecord(record) {
+  async function updateProgressAtomic(novelId, mutator) {
+    if (!novelId || typeof mutator !== 'function') return null;
     const db = await openDB();
     const tx = db.transaction(STORES.PROGRESS, 'readwrite');
-    tx.objectStore(STORES.PROGRESS).put({
-      ...record,
-      updatedAt: Date.now()
+    const store = tx.objectStore(STORES.PROGRESS);
+    const result = await new Promise((resolve, reject) => {
+      const req = store.get(novelId);
+      req.onsuccess = () => {
+        const current = req.result ? { ...req.result } : defaultProgressRecord(novelId);
+        let ret;
+        try {
+          ret = mutator(current);
+        } catch (err) {
+          reject(err);
+          tx.abort();
+          return;
+        }
+        store.put({
+          ...current,
+          novelId,
+          updatedAt: Date.now()
+        });
+        resolve(ret);
+      };
+      req.onerror = () => reject(req.error);
     });
     await txDone(tx);
+    return result;
   }
 
   async function saveChapterScroll(novelId, chapterKey, chapterTitle, scrollPercent, pageInfo = null) {
     if (!novelId || !chapterKey) return;
-    const progress = await getProgress(novelId);
     const clamped = Math.max(0, Math.min(1, Number(scrollPercent) || 0));
-    progress.lastChapterKey = chapterKey;
-    progress.lastChapterTitle = chapterTitle || progress.lastChapterTitle || '';
-    progress.scrollMap = progress.scrollMap || {};
-    progress.scrollMap[chapterKey] = {
-      percent: Number(clamped.toFixed(4)),
-      pageIndex: pageInfo && typeof pageInfo.pageIndex === 'number' ? pageInfo.pageIndex : null,
-      totalPages: pageInfo && typeof pageInfo.totalPages === 'number' ? pageInfo.totalPages : null,
-      updatedAt: Date.now()
-    };
-    await saveProgressRecord(progress);
+    await updateProgressAtomic(novelId, (progress) => {
+      progress.lastChapterKey = chapterKey;
+      progress.lastChapterTitle = chapterTitle || progress.lastChapterTitle || '';
+      progress.scrollMap = progress.scrollMap && typeof progress.scrollMap === 'object' ? { ...progress.scrollMap } : {};
+      progress.scrollMap[chapterKey] = {
+        percent: Number(clamped.toFixed(4)),
+        pageIndex: pageInfo && typeof pageInfo.pageIndex === 'number' ? pageInfo.pageIndex : null,
+        totalPages: pageInfo && typeof pageInfo.totalPages === 'number' ? pageInfo.totalPages : null,
+        updatedAt: Date.now()
+      };
+    });
   }
 
   async function addBookmark(novelId, bookmark) {
     if (!novelId || !bookmark || !bookmark.chapterKey) return null;
-    const progress = await getProgress(novelId);
-    progress.bookmarks = Array.isArray(progress.bookmarks) ? progress.bookmarks : [];
     const entry = {
       id: bookmark.id || uid('bm'),
       chapterKey: bookmark.chapterKey,
@@ -1408,16 +1497,20 @@
       snippet: String(bookmark.snippet || '').slice(0, 64),
       createdAt: Date.now()
     };
-    progress.bookmarks.unshift(entry);
-    await saveProgressRecord(progress);
+    await updateProgressAtomic(novelId, (progress) => {
+      progress.bookmarks = Array.isArray(progress.bookmarks) ? [entry, ...progress.bookmarks] : [entry];
+      return entry;
+    });
     return entry;
   }
 
   async function removeBookmark(novelId, bookmarkId) {
     if (!novelId || !bookmarkId) return;
-    const progress = await getProgress(novelId);
-    progress.bookmarks = (progress.bookmarks || []).filter((b) => b.id !== bookmarkId);
-    await saveProgressRecord(progress);
+    await updateProgressAtomic(novelId, (progress) => {
+      progress.bookmarks = (Array.isArray(progress.bookmarks) ? progress.bookmarks : []).filter(
+        (b) => b.id !== bookmarkId
+      );
+    });
   }
 
   async function getSetting(key, defaultValue = undefined) {

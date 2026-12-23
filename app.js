@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.6.0';
+  const APP_VERSION = 'v1.6.1';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -493,11 +493,15 @@
     el.readerContent.style.columnWidth = `${W}px`;
     el.readerContent.style.columnGap = `${G}px`;
 
-    // Measure populated columns accurately without trailing phantom column
+    // Measure populated columns accurately (including trailing chapter-notes card) without phantom column
     const contentRect = el.readerContent.getBoundingClientRect();
     const byScroll = Math.max(1, Math.round((el.readerContent.scrollWidth + G) / stride));
-    const visibleBlocks = el.readerContent.querySelectorAll('.para-block:not(.block-blank)');
-    const lastBlock = visibleBlocks.length ? visibleBlocks[visibleBlocks.length - 1] : null;
+    const notesCard = el.readerContent.querySelector('.chapter-notes-card');
+    let lastBlock = notesCard;
+    if (!lastBlock) {
+      const visibleBlocks = el.readerContent.querySelectorAll('.para-block:not(.block-blank)');
+      lastBlock = visibleBlocks.length ? visibleBlocks[visibleBlocks.length - 1] : null;
+    }
     let totalPages = byScroll;
     if (lastBlock) {
       const lastRight = lastBlock.getBoundingClientRect().right - contentRect.left;
