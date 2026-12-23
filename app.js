@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.5.6';
+  const APP_VERSION = 'v1.5.7';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -329,7 +329,11 @@
   }
 
   function isWebtoonContext() {
-    return Boolean(activeNovel?.mediaType === 'webtoon' || activeChapter?.mediaType === 'webtoon');
+    return Boolean(
+      activeNovel?.mediaType === 'webtoon' ||
+        activeChapter?.mediaType === 'webtoon' ||
+        ReaderDB.isWebtoonParagraphList(activeChapter?.paragraphs)
+    );
   }
 
   function isPagedMode() {
@@ -1217,7 +1221,7 @@
         wHtml += `<div class="webtoon-canvas">${stripBlocks
           .map(
             (blk, i) =>
-              `<img class="webtoon-strip" src="${escapeHtml(blk.src)}" alt="${escapeHtml(blk.alt || `${activeChapter.title} 第 ${i + 1} 條`)}" loading="lazy" decoding="async" />`
+              `<img class="webtoon-strip" src="${escapeHtml(blk.src)}" alt="${escapeHtml(blk.alt || `${activeChapter.title} 第 ${i + 1} 條`)}" decoding="async" />`
           )
           .join('')}</div>`;
       }
@@ -1927,6 +1931,10 @@
       const prevNovelId = activeNovel?.id || null;
       const prevChapterKey = activeChapter?.key || null;
 
+      await ReaderDB.repairMixedMediaLibrary().catch((err) => {
+        console.warn('Pre-sync repair failed:', err);
+        return null;
+      });
       const result = await ReaderSync.runCloudSync({
         gasUrl,
         token,
@@ -1939,7 +1947,10 @@
         }
       });
 
-      await ReaderDB.repairMixedMediaLibrary().catch(() => null);
+      await ReaderDB.repairMixedMediaLibrary().catch((err) => {
+        console.warn('Post-sync repair failed:', err);
+        return null;
+      });
       const targetNovelId = hadActiveNovel ? prevNovelId : result.primaryNovelId;
       const keepChapterKey = hadActiveNovel && targetNovelId === prevNovelId ? prevChapterKey : null;
       await loadNovelContext(targetNovelId, keepChapterKey);
@@ -2939,12 +2950,26 @@
 
     applySettingsToUI();
     bindEvents();
-    await ReaderDB.repairMixedMediaLibrary().catch(() => null);
+    const repairRes = await ReaderDB.repairMixedMediaLibrary().catch((err) => {
+      console.warn('Init repair failed:', err);
+      return null;
+    });
     await loadNovelContext(uiSettings.activeNovelId);
     await refreshLibraryOverview();
     switchTab('library', { historyAction: 'none' });
     syncHistoryState('replace', 'library');
     renderTrackerTab();
+
+    if (
+      (repairRes?.clearedManifestCount > 0 || repairRes?.deletedBrokenChapters > 0) &&
+      cloudSyncSettings.gasUrl &&
+      cloudSyncSettings.token
+    ) {
+      showToast('偵測到舊版異常條漫快取，正在自動重新同步…', 3500);
+      runCloudSyncAction({ force: false }).catch((err) => {
+        console.warn('Auto re-sync after repair failed:', err);
+      });
+    }
 
     // Keep waitfree countdowns live every 30s while visible
     setInterval(() => {

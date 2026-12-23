@@ -823,10 +823,15 @@
 
       if (matched) {
         const hasWebtoonSuffix = /(?:[（(]\s*條漫\s*[)）]|\s+條漫)\s*$/.test(explicitTitle);
+        const matchedNorm = ReaderDB.normalizeTitle(matched.title);
+        const koMatchesPlaceholder =
+          Boolean(payload.koTitle) &&
+          ReaderDB.normalizeTitle(payload.koTitle) === matchedNorm &&
+          /[\u4e00-\u9fff]/.test(explicitTitle);
         const shouldPromoteTitle =
           isFolderNovelPlaceholder(matched.id) &&
-          explicitTitle.length > matched.title.length &&
-          isOrderedSubsequence(matched.title, explicitTitle) &&
+          ((explicitTitle.length > matched.title.length && isOrderedSubsequence(matched.title, explicitTitle)) ||
+            koMatchesPlaceholder) &&
           !(incomingMediaType === 'novel' && hasWebtoonSuffix);
         return {
           payloadForMerge: payload,
