@@ -100,8 +100,29 @@
     return isWebtoonParagraphList(ch.paragraphs);
   }
 
-  function extractChapterNumber(title, id) {
+  function extractVolumeAndChapter(title, id) {
     const t = String(title || '').normalize('NFC').trim();
+    const idStr = String(id || '').normalize('NFC').trim();
+
+    const volEpPatterns = [
+      /(?:第\s*(\d+)\s*[卷冊册部季]|(\d+)\s*(?:권|부|[卷冊册]))\s*[-·・:：_/\s]*\s*(?:第\s*|제\s*)?(\d+)\s*(?:[話화회章回篇]|(?:ep|episode|ch|chapter)\b)/i,
+      /\b(?:vol(?:ume)?|v)\.?\s*(\d+)\s*[-·・:：_/\s]*\s*(?:(?:ep(?:isode)?|ch(?:apter)?)\.?\s*(\d+)|(?:第\s*)?(\d+)\s*[話화회章回篇])\b/i,
+      /(?:^|[_-])v(?:ol)?0*(\d+)[_-](?:ch|ep)?0*(\d+)(?:$|[_-])/i
+    ];
+
+    for (const source of [t, idStr]) {
+      if (!source) continue;
+      for (let i = 0; i < volEpPatterns.length; i++) {
+        const m = volEpPatterns[i].exec(source);
+        if (!m) continue;
+        const vol = parseInt(i === 0 ? (m[1] || m[2]) : m[1], 10);
+        const ep = parseInt(i === 0 ? m[3] : (m[2] || m[3]), 10);
+        if (Number.isFinite(vol) && vol > 0 && Number.isFinite(ep) && ep >= 0) {
+          return { volumeNum: vol, chapterNum: ep };
+        }
+      }
+    }
+
     const patterns = [
       /第\s*(\d+)\s*[話화회章回篇]/i,
       /(\d+)\s*[話화회章回篇]/i,
@@ -113,28 +134,49 @@
       const m = re.exec(t);
       if (m) {
         const num = parseInt(m[1], 10);
-        if (Number.isFinite(num)) return num;
+        if (Number.isFinite(num)) return { volumeNum: null, chapterNum: num };
       }
     }
-    const idStr = String(id || '').trim();
     if (idStr) {
       const m = /(?:^|[_-])0*(\d+)(?:$|[_-])/.exec(idStr) || /(\d+)$/.exec(idStr);
       if (m) {
         const num = parseInt(m[1], 10);
-        if (Number.isFinite(num)) return num;
+        if (Number.isFinite(num)) return { volumeNum: null, chapterNum: num };
       }
     }
-    return null;
+    return { volumeNum: null, chapterNum: null };
+  }
+
+  function extractChapterNumber(title, id) {
+    return extractVolumeAndChapter(title, id).chapterNum;
   }
 
   function isGenericChapterTitle(title) {
     const t = String(title || '').normalize('NFC').trim();
     if (!t) return true;
-    return /^(?:第\s*)?\d+\s*[話화회章回篇]?$/.test(t) || /^(?:ep|episode|ch|chapter)\.?\s*\d+$/i.test(t);
+    return /^(?:(?:第\s*\d+\s*[卷冊册部季]|\d+\s*(?:권|부|[卷冊册])|(?:vol(?:ume)?|v)\.?\s*\d+)\s*[-·・:：\s]*)?(?:(?:第\s*|제\s*)?\d+\s*[話화회章回篇]?|(?:ep|episode|ch|chapter)\.?\s*\d+)$/i.test(t);
+  }
+
+  function resolveChapterTitle(incomingTitle, existingTitle) {
+    if (!existingTitle) return incomingTitle;
+    if (isGenericChapterTitle(incomingTitle)) {
+      if (!isGenericChapterTitle(existingTitle)) {
+        return existingTitle;
+      }
+      const existingVol = extractVolumeAndChapter(existingTitle).volumeNum;
+      const incomingVol = extractVolumeAndChapter(incomingTitle).volumeNum;
+      if (existingVol !== null && incomingVol === null) {
+        return existingTitle;
+      }
+    }
+    return incomingTitle;
   }
 
   function buildChapterMergeKey(ch) {
-    const num = extractChapterNumber(ch && ch.title, ch && ch.id);
+    const parsed = extractVolumeAndChapter(ch && ch.title, ch && ch.id);
+    const vol = Number.isInteger(ch && ch.volumeNum) && ch.volumeNum > 0 ? ch.volumeNum : parsed.volumeNum;
+    const num = Number.isInteger(ch && ch.chapterNum) ? ch.chapterNum : parsed.chapterNum;
+    if (vol !== null && num !== null) return `vol:${vol}:num:${num}`;
     if (num !== null) return `num:${num}`;
     if (ch && ch.id) return `id:${String(ch.id).trim()}`;
     return `title:${normalizeTitle(ch && ch.title)}`;
@@ -222,6 +264,47 @@
     return hashString64(raw);
   }
 
+  function reconstructChapterParts(ch) {
+    if (!ch || typeof ch !== 'object') return {};
+    if (ch.parts && typeof ch.parts === 'object') {
+      const out = {};
+      let hasAny = false;
+      for (const [k, v] of Object.entries(ch.parts)) {
+        if (Array.isArray(v)) {
+          out[k] = v;
+          hasAny = true;
+        }
+      }
+      if (hasAny) return out;
+    }
+    const paragraphs = Array.isArray(ch.paragraphs) ? ch.paragraphs : [];
+    const received = Array.isArray(ch.receivedParts)
+      ? ch.receivedParts
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n >= 0)
+          .sort((a, b) => a - b)
+      : [];
+    const partLengths = ch.partLengths && typeof ch.partLengths === 'object' ? ch.partLengths : null;
+    if (!received.length || !partLengths) return {};
+
+    let totalLen = 0;
+    for (const pNum of received) {
+      const len = partLengths[String(pNum)];
+      if (!Number.isInteger(len) || len < 0) return {};
+      totalLen += len;
+    }
+    if (totalLen !== paragraphs.length) return {};
+
+    const out = {};
+    let offset = 0;
+    for (const pNum of received) {
+      const len = partLengths[String(pNum)];
+      out[String(pNum)] = paragraphs.slice(offset, offset + len);
+      offset += len;
+    }
+    return out;
+  }
+
   function splitChapterRecord(ch) {
     const paragraphs = Array.isArray(ch.paragraphs) ? ch.paragraphs : [];
     const nonBlank = paragraphs.filter((p) => p && p.type !== 'blank');
@@ -235,6 +318,7 @@
       novelId: ch.novelId,
       mediaType: ch.mediaType === 'webtoon' ? 'webtoon' : 'novel',
       mergeKey: ch.mergeKey || buildChapterMergeKey(ch),
+      ...(Number.isInteger(ch.volumeNum) && ch.volumeNum > 0 ? { volumeNum: ch.volumeNum } : {}),
       chapterNum: ch.chapterNum ?? null,
       sortOrder: typeof ch.sortOrder === 'number' ? ch.sortOrder : 0,
       title: ch.title || '',
@@ -243,6 +327,10 @@
       ...(Array.isArray(ch.notes) && ch.notes.length ? { notes: ch.notes } : {}),
       ...(Number.isInteger(ch.partCount) ? { partCount: ch.partCount } : {}),
       ...(Array.isArray(ch.receivedParts) ? { receivedParts: ch.receivedParts } : {}),
+      ...(ch.partLengths && typeof ch.partLengths === 'object' ? { partLengths: ch.partLengths } : {}),
+      ...(ch.partSigs && typeof ch.partSigs === 'object' ? { partSigs: ch.partSigs } : {}),
+      ...(typeof ch.chunkGen === 'string' && ch.chunkGen ? { chunkGen: ch.chunkGen } : {}),
+      ...(typeof ch.maxPartMtime === 'number' && ch.maxPartMtime > 0 ? { maxPartMtime: ch.maxPartMtime } : {}),
       paraCount: nonBlank.length,
       hasValidWebtoonImages,
       isBrokenImage: brokenImage,
@@ -253,8 +341,7 @@
     const body = {
       key: ch.key,
       novelId: ch.novelId,
-      paragraphs,
-      ...(ch.parts && typeof ch.parts === 'object' ? { parts: ch.parts } : {})
+      paragraphs
     };
     return { meta, body };
   }
@@ -274,9 +361,19 @@
   }
 
   function compareChapters(a, b) {
+    const va = Number.isInteger(a.volumeNum) && a.volumeNum > 0
+      ? a.volumeNum
+      : extractVolumeAndChapter(a.title, a.id).volumeNum;
+    const vb = Number.isInteger(b.volumeNum) && b.volumeNum > 0
+      ? b.volumeNum
+      : extractVolumeAndChapter(b.title, b.id).volumeNum;
     const na = typeof a.chapterNum === 'number' ? a.chapterNum : null;
     const nb = typeof b.chapterNum === 'number' ? b.chapterNum : null;
     if (na !== null && nb !== null) {
+      if (va !== null || vb !== null) {
+        const vDiff = (va ?? 1) - (vb ?? 1);
+        if (vDiff !== 0) return vDiff;
+      }
       if (na !== nb) return na - nb;
     } else if (na !== null) {
       return -1;
@@ -313,8 +410,14 @@
         .normalize('NFC')
         .replace(/\.json$/i, '')
         .trim();
-      const num = extractChapterNumber(base, ch.id || '');
-      title = num !== null ? `${String(num).padStart(3, '0')}話` : base;
+      const loc = extractVolumeAndChapter(base, ch.id || '');
+      if (loc.volumeNum !== null && loc.chapterNum !== null) {
+        title = `第 ${loc.volumeNum} 卷 第 ${loc.chapterNum} 話`;
+      } else if (loc.chapterNum !== null) {
+        title = `${String(loc.chapterNum).padStart(3, '0')}話`;
+      } else {
+        title = base;
+      }
     }
     if (!title) {
       title = `第 ${idx + 1} 話`;
@@ -323,7 +426,16 @@
     const mediaType = ch.mediaType === 'webtoon' || isWebtoonParagraphList(paragraphs) ? 'webtoon' : 'novel';
     const partIndex = Number.isInteger(ch.partIndex) && ch.partIndex >= 0 ? ch.partIndex : null;
     const partCount = Number.isInteger(ch.partCount) && ch.partCount > 0 ? ch.partCount : null;
-    const chapterNum = Number.isInteger(ch.chapterNum) ? ch.chapterNum : undefined;
+    const locFromTitle = extractVolumeAndChapter(title, ch.id || '');
+    const volumeNum =
+      Number.isInteger(ch.volumeNum) && ch.volumeNum > 0
+        ? ch.volumeNum
+        : (locFromTitle.volumeNum !== null ? locFromTitle.volumeNum : undefined);
+    const chapterNum = Number.isInteger(ch.chapterNum)
+      ? ch.chapterNum
+      : (locFromTitle.chapterNum !== null ? locFromTitle.chapterNum : undefined);
+    const chunkGen = String(ch.chunkGen || ch.generation || ch.sliceGeneration || ch.buildId || '').trim();
+    const modifiedTime = typeof ch.modifiedTime === 'string' ? ch.modifiedTime : '';
     const chNotes = normalizeNotesList(ch.notes || ch.translator_notes || ch.translatorNotes);
 
     return {
@@ -333,9 +445,12 @@
       summary: String(ch.summary || ch.chapter_summary || '').trim(),
       mediaType,
       ...(chNotes.length ? { notes: chNotes } : {}),
+      ...(volumeNum !== undefined ? { volumeNum } : {}),
       ...(chapterNum !== undefined ? { chapterNum } : {}),
       ...(partIndex !== null ? { partIndex } : {}),
       ...(partCount !== null ? { partCount } : {}),
+      ...(chunkGen ? { chunkGen } : {}),
+      ...(modifiedTime ? { modifiedTime } : {}),
       paragraphs,
       createdAt: ch.createdAt
     };
@@ -588,9 +703,11 @@
       }
     }
 
+    const initialExistingChapterKeys = new Set();
     const chapterByKey = new Map();
     const chaptersByNovel = new Map();
     for (const ch of existingChapters) {
+      if (ch && ch.key) initialExistingChapterKeys.add(ch.key);
       chapterByKey.set(ch.key, ch);
       if (!chaptersByNovel.has(ch.novelId)) chaptersByNovel.set(ch.novelId, []);
       chaptersByNovel.get(ch.novelId).push(ch);
@@ -601,9 +718,33 @@
       glossaryByKey.set(g.key, g);
     }
 
-    const novelsToPut = [];
-    const chaptersToPut = [];
-    const glossaryToPut = [];
+    const novelsToPutById = new Map();
+    const chaptersToPutByKey = new Map();
+    const glossaryToPutByKey = new Map();
+    const deferredSigKeys = new Set();
+    const addedChapterKeysByNovel = new Map();
+    const updatedChapterKeysByNovel = new Map();
+    const entryNovelIds = new Array(incomingNovels.length).fill(null);
+
+    const recordChapterTouch = (novelId, chKey, novelStat) => {
+      if (!addedChapterKeysByNovel.has(novelId)) addedChapterKeysByNovel.set(novelId, new Set());
+      if (!updatedChapterKeysByNovel.has(novelId)) updatedChapterKeysByNovel.set(novelId, new Set());
+      const addedSet = addedChapterKeysByNovel.get(novelId);
+      const updatedSet = updatedChapterKeysByNovel.get(novelId);
+      if (initialExistingChapterKeys.has(chKey)) {
+        if (!updatedSet.has(chKey)) {
+          updatedSet.add(chKey);
+          stats.updatedChapters++;
+          novelStat.updatedChapters++;
+        }
+      } else {
+        if (!addedSet.has(chKey)) {
+          addedSet.add(chKey);
+          stats.addedChapters++;
+          novelStat.addedChapters++;
+        }
+      }
+    };
 
     const stats = {
       addedNovels: 0,
@@ -692,7 +833,7 @@
           ...(mergedAliases.length ? { aliases: mergedAliases } : {}),
           updatedAt: now
         };
-        novelsToPut.push(mergedNovel);
+        novelsToPutById.set(targetNovelId, mergedNovel);
         novelById.set(targetNovelId, mergedNovel);
         const nextNormTitle = normalizeTitle(mergedNovel.title);
         if (nextNormTitle) novelByMediaAndNormTitle.set(`${resolvedMediaType}::${nextNormTitle}`, mergedNovel);
@@ -711,11 +852,12 @@
           createdAt: rawNovel.createdAt || now,
           updatedAt: now
         };
-        novelsToPut.push(newNovel);
+        novelsToPutById.set(targetNovelId, newNovel);
         novelById.set(targetNovelId, newNovel);
         if (mediaTitleKey) novelByMediaAndNormTitle.set(mediaTitleKey, newNovel);
       }
 
+      entryNovelIds[nIdx] = targetNovelId;
       const novelStat = ensureNovelStat(targetNovelId, novelById.get(targetNovelId)?.title || rawTitle);
 
       if (!stats.primaryNovelId || nIdx === 0) {
@@ -738,8 +880,13 @@
         const chTitle = String(rawCh.title || '').trim() || `第 ${cIdx + 1} 話`;
         const chId = rawCh.id ? String(rawCh.id).trim() : uid('ch');
         const chMediaType = rawCh.mediaType === 'webtoon' || incomingMediaType === 'webtoon' ? 'webtoon' : 'novel';
-        const chapterNum = Number.isInteger(rawCh.chapterNum) ? rawCh.chapterNum : extractChapterNumber(chTitle, chId);
-        const mergeKey = buildChapterMergeKey({ title: chTitle, id: chId });
+        const parsedLoc = extractVolumeAndChapter(chTitle, chId);
+        const volumeNum =
+          Number.isInteger(rawCh.volumeNum) && rawCh.volumeNum > 0
+            ? rawCh.volumeNum
+            : parsedLoc.volumeNum;
+        const chapterNum = Number.isInteger(rawCh.chapterNum) ? rawCh.chapterNum : parsedLoc.chapterNum;
+        const mergeKey = buildChapterMergeKey({ title: chTitle, id: chId, volumeNum, chapterNum });
         const incomingBlocks = Array.isArray(rawCh.paragraphs)
           ? rawCh.paragraphs.map(normalizeParagraphBlock)
           : [];
@@ -749,56 +896,103 @@
           Number.isInteger(rawCh.partCount) &&
           rawCh.partCount > 1;
 
-        const existingCh = byMergeKey.get(mergeKey) || byRawId.get(chId) || null;
+        let existingCh = byMergeKey.get(mergeKey) || null;
+        if (!existingCh && volumeNum === 1 && chapterNum !== null) {
+          const legacyVol1 = byMergeKey.get(`num:${chapterNum}`);
+          if (
+            legacyVol1 &&
+            !Number.isInteger(legacyVol1.volumeNum) &&
+            extractVolumeAndChapter(legacyVol1.title, legacyVol1.id).volumeNum === null
+          ) {
+            existingCh = legacyVol1;
+            byMergeKey.delete(`num:${chapterNum}`);
+          }
+        }
+        if (!existingCh && rawCh.id) {
+          existingCh = byRawId.get(chId) || null;
+        }
 
         if (isChunked) {
+          if (rawCh.partIndex >= rawCh.partCount) {
+            stats.skippedChapters++;
+            return;
+          }
           const partKey = String(rawCh.partIndex);
           const partCount = rawCh.partCount;
-          const prevParts = existingCh && existingCh.parts && typeof existingCh.parts === 'object' ? existingCh.parts : {};
+          const incomingChunkGen = String(rawCh.chunkGen || rawCh.generation || '').trim();
+          const partMtime = rawCh.modifiedTime ? (Date.parse(rawCh.modifiedTime) || 0) : 0;
+          const incomingPartSig = rawCh._partSig || hashString64(JSON.stringify(incomingBlocks));
+
+          const existingWasChunked = Boolean(
+            existingCh && Number.isInteger(existingCh.partCount) && existingCh.partCount > 1
+          );
+          const sameGen =
+            existingWasChunked &&
+            existingCh.partCount === partCount &&
+            (!incomingChunkGen || !existingCh.chunkGen || existingCh.chunkGen === incomingChunkGen);
+
+          let prevParts = {};
+          let prevPartSigs = {};
+          if (existingWasChunked && !sameGen) {
+            if (partMtime > 0 && (existingCh.maxPartMtime || 0) > 0 && partMtime < existingCh.maxPartMtime - 60000) {
+              stats.skippedChapters++;
+              return;
+            }
+            // Generation changed: discard all old parts and start fresh
+            prevParts = {};
+            prevPartSigs = {};
+          } else if (sameGen) {
+            if (existingCh.partSigs && typeof existingCh.partSigs === 'object') {
+              prevPartSigs = { ...existingCh.partSigs };
+            } else {
+              const legacyParts = reconstructChapterParts(existingCh);
+              for (const [pk, pv] of Object.entries(legacyParts)) {
+                prevPartSigs[pk] = hashString64(JSON.stringify(pv));
+              }
+            }
+            if (prevPartSigs[partKey] === incomingPartSig) {
+              stats.skippedChapters++;
+              return;
+            }
+            prevParts = reconstructChapterParts(existingCh);
+          }
+
           const nextParts = {};
+          const nextPartSigs = {};
           for (const [pk, pv] of Object.entries(prevParts)) {
             const pNum = Number(pk);
             if (Number.isInteger(pNum) && pNum >= 0 && pNum < partCount && Array.isArray(pv)) {
               nextParts[pk] = pv;
+              nextPartSigs[pk] = prevPartSigs[pk] || hashString64(JSON.stringify(pv));
             }
-          }
-          const incomingPartJson = JSON.stringify(incomingBlocks);
-          const existingPartJson = Array.isArray(nextParts[partKey]) ? JSON.stringify(nextParts[partKey]) : null;
-          const samePartCount = existingCh && existingCh.partCount === partCount;
-
-          if (existingCh && samePartCount && existingPartJson === incomingPartJson) {
-            stats.skippedChapters++;
-            return;
           }
 
           nextParts[partKey] = incomingBlocks;
+          nextPartSigs[partKey] = incomingPartSig;
+
           const receivedParts = Object.keys(nextParts)
             .map((k) => Number(k))
             .filter((n) => Number.isInteger(n))
             .sort((a, b) => a - b);
+          const partLengths = {};
           const mergedParagraphs = [];
           for (const pNum of receivedParts) {
-            const chunk = nextParts[String(pNum)];
-            if (Array.isArray(chunk)) mergedParagraphs.push(...chunk);
+            const pk = String(pNum);
+            const chunk = nextParts[pk];
+            if (Array.isArray(chunk)) {
+              partLengths[pk] = chunk.length;
+              mergedParagraphs.push(...chunk);
+            }
           }
 
-          const resolvedTitle = existingCh
-            ? (isGenericChapterTitle(chTitle) && existingCh.title && !isGenericChapterTitle(existingCh.title)
-                ? existingCh.title
-                : chTitle)
-            : chTitle;
+          const resolvedTitle = existingCh ? resolveChapterTitle(chTitle, existingCh.title) : chTitle;
           const resolvedSummary = String(rawCh.summary || '').trim() || String(existingCh?.summary || '').trim();
           const resolvedSourceUrl = String(rawCh.sourceUrl || '').trim() || String(existingCh?.sourceUrl || '').trim();
           const resolvedNotes = normalizeNotesList(rawCh.notes).length
             ? normalizeNotesList(rawCh.notes)
             : normalizeNotesList(existingCh?.notes);
-          const incomingSig = chapterContentSignature({
-            title: resolvedTitle,
-            summary: resolvedSummary,
-            sourceUrl: resolvedSourceUrl,
-            notes: resolvedNotes,
-            paragraphs: mergedParagraphs
-          });
+          const nextChunkGen = incomingChunkGen || (sameGen ? existingCh?.chunkGen || '' : '');
+          const nextMaxPartMtime = Math.max(sameGen ? (existingCh?.maxPartMtime || 0) : 0, partMtime);
 
           const key = existingCh?.key || `${targetNovelId}::${mergeKey}`;
           const savedCh = {
@@ -808,6 +1002,7 @@
             novelId: targetNovelId,
             mediaType: chMediaType,
             mergeKey,
+            ...(volumeNum !== null ? { volumeNum } : (existingCh?.volumeNum ? { volumeNum: existingCh.volumeNum } : {})),
             chapterNum: chapterNum !== null ? chapterNum : (existingCh?.chapterNum ?? null),
             sortOrder: typeof existingCh?.sortOrder === 'number' ? existingCh.sortOrder : cIdx,
             title: resolvedTitle,
@@ -816,37 +1011,38 @@
             ...(resolvedNotes.length ? { notes: resolvedNotes } : {}),
             partCount,
             receivedParts,
-            parts: nextParts,
+            partLengths,
+            partSigs: nextPartSigs,
             paragraphs: mergedParagraphs,
-            contentSig: incomingSig,
+            contentSig: '',
             createdAt: existingCh?.createdAt || rawCh.createdAt || now,
             updatedAt: now
           };
+          if (nextChunkGen) savedCh.chunkGen = nextChunkGen;
+          else delete savedCh.chunkGen;
+          if (nextMaxPartMtime > 0) savedCh.maxPartMtime = nextMaxPartMtime;
+          else delete savedCh.maxPartMtime;
+          delete savedCh.parts;
 
-          chaptersToPut.push(savedCh);
+          chaptersToPutByKey.set(savedCh.key, savedCh);
+          deferredSigKeys.add(savedCh.key);
           chapterByKey.set(savedCh.key, savedCh);
           byMergeKey.set(mergeKey, savedCh);
           if (savedCh.id) byRawId.set(savedCh.id, savedCh);
           if (existingCh) {
             const listIdx = novelChapters.indexOf(existingCh);
             if (listIdx >= 0) novelChapters[listIdx] = savedCh;
-            stats.updatedChapters++;
-            novelStat.updatedChapters++;
           } else {
             novelChapters.push(savedCh);
             chaptersByNovel.set(targetNovelId, novelChapters);
-            stats.addedChapters++;
-            novelStat.addedChapters++;
           }
+          recordChapterTouch(targetNovelId, savedCh.key, novelStat);
           return;
         }
 
         const paragraphs = incomingBlocks;
         if (existingCh) {
-          const resolvedTitle =
-            isGenericChapterTitle(chTitle) && existingCh.title && !isGenericChapterTitle(existingCh.title)
-              ? existingCh.title
-              : chTitle;
+          const resolvedTitle = resolveChapterTitle(chTitle, existingCh.title);
           const resolvedSummary = String(rawCh.summary || '').trim() || String(existingCh.summary || '').trim();
           const resolvedSourceUrl = String(rawCh.sourceUrl || '').trim() || String(existingCh.sourceUrl || '').trim();
           const incomingNotes = normalizeNotesList(rawCh.notes);
@@ -862,13 +1058,19 @@
           const existingSig = existingCh.contentSig
             ? compactContentSig(existingCh.contentSig)
             : chapterContentSignature(existingCh);
-          if (existingSig !== incomingSig) {
+          const existingHadChunks =
+            Number.isInteger(existingCh.partCount) ||
+            Array.isArray(existingCh.receivedParts) ||
+            Boolean(existingCh.parts);
+          const needsVolumeUpgrade = volumeNum !== null && existingCh.volumeNum !== volumeNum;
+          if (existingSig !== incomingSig || existingHadChunks || needsVolumeUpgrade) {
             const updated = {
               ...existingCh,
               id: existingCh.id || chId,
               novelId: targetNovelId,
               mediaType: chMediaType === 'webtoon' ? 'webtoon' : (existingCh.mediaType || 'novel'),
               mergeKey,
+              ...(volumeNum !== null ? { volumeNum } : (existingCh.volumeNum ? { volumeNum: existingCh.volumeNum } : {})),
               chapterNum: chapterNum !== null ? chapterNum : existingCh.chapterNum,
               sortOrder: typeof existingCh.sortOrder === 'number' ? existingCh.sortOrder : cIdx,
               title: resolvedTitle,
@@ -879,14 +1081,21 @@
               contentSig: incomingSig,
               updatedAt: now
             };
-            chaptersToPut.push(updated);
+            delete updated.partCount;
+            delete updated.receivedParts;
+            delete updated.partLengths;
+            delete updated.partSigs;
+            delete updated.chunkGen;
+            delete updated.maxPartMtime;
+            delete updated.parts;
+            chaptersToPutByKey.set(updated.key, updated);
+            deferredSigKeys.delete(updated.key);
             chapterByKey.set(updated.key, updated);
             byMergeKey.set(mergeKey, updated);
             if (updated.id) byRawId.set(updated.id, updated);
             const listIdx = novelChapters.indexOf(existingCh);
             if (listIdx >= 0) novelChapters[listIdx] = updated;
-            stats.updatedChapters++;
-            novelStat.updatedChapters++;
+            recordChapterTouch(targetNovelId, updated.key, novelStat);
           } else {
             stats.skippedChapters++;
           }
@@ -907,6 +1116,7 @@
             novelId: targetNovelId,
             mediaType: chMediaType,
             mergeKey,
+            ...(volumeNum !== null ? { volumeNum } : {}),
             chapterNum,
             sortOrder: cIdx,
             title: chTitle,
@@ -918,14 +1128,14 @@
             createdAt: rawCh.createdAt || now,
             updatedAt: now
           };
-          chaptersToPut.push(newCh);
+          chaptersToPutByKey.set(key, newCh);
+          deferredSigKeys.delete(key);
           chapterByKey.set(key, newCh);
           byMergeKey.set(mergeKey, newCh);
           byRawId.set(chId, newCh);
           novelChapters.push(newCh);
           chaptersByNovel.set(targetNovelId, novelChapters);
-          stats.addedChapters++;
-          novelStat.addedChapters++;
+          recordChapterTouch(targetNovelId, key, novelStat);
         }
       });
 
@@ -948,7 +1158,7 @@
               note,
               updatedAt: now
             };
-            glossaryToPut.push(updatedTerm);
+            glossaryToPutByKey.set(gKey, updatedTerm);
             glossaryByKey.set(gKey, updatedTerm);
             stats.updatedTerms++;
             novelStat.updatedTerms++;
@@ -965,7 +1175,7 @@
             note,
             updatedAt: now
           };
-          glossaryToPut.push(newTerm);
+          glossaryToPutByKey.set(gKey, newTerm);
           glossaryByKey.set(gKey, newTerm);
           stats.addedTerms++;
           novelStat.addedTerms++;
@@ -973,7 +1183,18 @@
       });
     });
 
-    return { novelsToPut, chaptersToPut, glossaryToPut, stats };
+    for (const k of deferredSigKeys) {
+      const ch = chaptersToPutByKey.get(k);
+      if (ch) {
+        ch.contentSig = chapterContentSignature(ch);
+      }
+    }
+
+    const novelsToPut = Array.from(novelsToPutById.values());
+    const chaptersToPut = Array.from(chaptersToPutByKey.values());
+    const glossaryToPut = Array.from(glossaryToPutByKey.values());
+
+    return { novelsToPut, chaptersToPut, glossaryToPut, stats, entryNovelIds };
   }
 
   function openDB() {
@@ -1288,7 +1509,78 @@
       await setSetting('contentSigCompactedV161', true);
     }
 
-    return { migratedCount, compactedCount, skipped: Boolean(already && sigCompacted) };
+    const partsDeduped = await getSetting('bodyPartsDeduplicatedV166', false);
+    let dedupedPartsCount = 0;
+    if (!partsDeduped) {
+      const db = await openDB();
+      const candidateKeys = [];
+      const scanTx = db.transaction(STORES.CHAPTERS, 'readonly');
+      await new Promise((resolve, reject) => {
+        const req = scanTx.objectStore(STORES.CHAPTERS).openCursor();
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          const ch = cursor.value;
+          if (ch && ch.key && Number.isInteger(ch.partCount) && ch.partCount > 1 && !ch.partLengths) {
+            candidateKeys.push(ch.key);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => reject(req.error);
+      });
+      await txDone(scanTx);
+
+      for (const k of candidateKeys) {
+        const tx = db.transaction([STORES.CHAPTERS, STORES.CHAPTER_BODIES], 'readwrite');
+        const txPromise = txDone(tx);
+        const metaStore = tx.objectStore(STORES.CHAPTERS);
+        const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
+        const [meta, body] = await Promise.all([
+          reqToPromise(metaStore.get(k)),
+          reqToPromise(bodyStore.get(k))
+        ]);
+        if (meta && body && body.parts && typeof body.parts === 'object') {
+          const partLengths = {};
+          const partSigs = {};
+          const receivedParts = [];
+          const partCount = Number.isInteger(meta.partCount) ? meta.partCount : 0;
+          for (const [pk, pv] of Object.entries(body.parts)) {
+            const pNum = Number(pk);
+            if (Number.isInteger(pNum) && pNum >= 0 && pNum < partCount && Array.isArray(pv)) {
+              partLengths[pk] = pv.length;
+              partSigs[pk] = hashString64(JSON.stringify(pv));
+              receivedParts.push(pNum);
+            }
+          }
+          receivedParts.sort((a, b) => a - b);
+          const nextMeta = {
+            ...meta,
+            ...(receivedParts.length ? { receivedParts, partLengths, partSigs } : {})
+          };
+          const nextBody = {
+            key: body.key,
+            novelId: body.novelId,
+            paragraphs: Array.isArray(body.paragraphs) ? body.paragraphs : []
+          };
+          metaStore.put(nextMeta);
+          bodyStore.put(nextBody);
+          dedupedPartsCount++;
+        }
+        await txPromise;
+      }
+
+      await setSetting('bodyPartsDeduplicatedV166', true);
+    }
+
+    return {
+      migratedCount,
+      compactedCount,
+      dedupedPartsCount,
+      skipped: Boolean(already && sigCompacted && partsDeduped)
+    };
   }
 
   async function listChaptersMeta(novelId) {
@@ -1306,6 +1598,7 @@
         novelId: ch.novelId,
         mediaType: ch.mediaType === 'webtoon' ? 'webtoon' : 'novel',
         mergeKey: ch.mergeKey,
+        volumeNum: Number.isInteger(ch.volumeNum) && ch.volumeNum > 0 ? ch.volumeNum : null,
         chapterNum: ch.chapterNum,
         sortOrder: ch.sortOrder,
         title: ch.title,
@@ -1353,8 +1646,13 @@
     const existingMeta = await listChaptersMeta(novelId);
     const chId = chapterInput.id || uid('ch');
     const title = String(chapterInput.title || '').trim() || `第 ${existingMeta.length + 1} 話`;
-    const chapterNum = extractChapterNumber(title, chId);
-    const mergeKey = buildChapterMergeKey({ title, id: chId });
+    const parsedLoc = extractVolumeAndChapter(title, chId);
+    const volumeNum =
+      Number.isInteger(chapterInput.volumeNum) && chapterInput.volumeNum > 0
+        ? chapterInput.volumeNum
+        : parsedLoc.volumeNum;
+    const chapterNum = Number.isInteger(chapterInput.chapterNum) ? chapterInput.chapterNum : parsedLoc.chapterNum;
+    const mergeKey = buildChapterMergeKey({ title, id: chId, volumeNum, chapterNum });
     const key = chapterInput.key || `${novelId}::${mergeKey}`;
     const paragraphs = Array.isArray(chapterInput.paragraphs)
       ? chapterInput.paragraphs.map(normalizeParagraphBlock)
@@ -1367,6 +1665,7 @@
       novelId,
       mediaType: chapterInput.mediaType === 'webtoon' ? 'webtoon' : 'novel',
       mergeKey,
+      ...(volumeNum !== null ? { volumeNum } : {}),
       chapterNum,
       sortOrder: typeof chapterInput.sortOrder === 'number' ? chapterInput.sortOrder : existingMeta.length,
       title,
@@ -1575,68 +1874,288 @@
     return metas.map((m) => joinChapterMetaAndBody(m, bodyMap.get(m.key)));
   }
 
-  async function mergeLibraryPayload(payload, options = {}) {
-    const incomingNovels = extractIncomingNovels(payload, options);
-    if (!incomingNovels.length) {
+  async function mergeLibraryPayloadsBatch(entries) {
+    const rawEntries = Array.isArray(entries) ? entries.filter(Boolean) : [];
+    if (!rawEntries.length) {
+      return {
+        stats: {
+          addedNovels: 0,
+          matchedNovels: 0,
+          addedChapters: 0,
+          updatedChapters: 0,
+          skippedChapters: 0,
+          addedTerms: 0,
+          updatedTerms: 0,
+          skippedTerms: 0,
+          primaryNovelId: null,
+          touchedNovelIds: [],
+          byNovel: {}
+        },
+        perEntry: []
+      };
+    }
+
+    const allIncomingNovels = [];
+    const entryRanges = [];
+    for (const entry of rawEntries) {
+      const options = entry.options || {};
+      const extracted = Array.isArray(entry.incomingNovels)
+        ? entry.incomingNovels
+        : extractIncomingNovels(entry.payload, options);
+      const optMtime = typeof options.modifiedTime === 'string' ? options.modifiedTime : '';
+      if (optMtime) {
+        for (const n of extracted) {
+          if (!n || !Array.isArray(n.chapters)) continue;
+          for (const ch of n.chapters) {
+            if (ch && typeof ch === 'object' && !ch.modifiedTime) {
+              ch.modifiedTime = optMtime;
+            }
+          }
+        }
+      }
+      const start = allIncomingNovels.length;
+      allIncomingNovels.push(...extracted);
+      entryRanges.push({ start, end: allIncomingNovels.length });
+    }
+
+    if (!allIncomingNovels.length) {
       throw new Error('匯入檔案中沒有可用的小說資料');
     }
 
     const novels = await getAllFromStore(STORES.NOVELS);
-    let chapters;
-    let glossary;
-
-    if (incomingNovels.length > 3) {
-      const [metas, bodies, gRows] = await Promise.all([
-        getAllFromStore(STORES.CHAPTERS),
-        getAllFromStore(STORES.CHAPTER_BODIES),
-        getAllFromStore(STORES.GLOSSARY)
-      ]);
-      const bodyMap = new Map();
-      for (const b of bodies || []) {
-        if (b && b.key) bodyMap.set(b.key, b);
+    const novelById = new Map(novels.map((n) => [n.id, n]));
+    const novelByMediaAndNormTitle = new Map();
+    for (const n of novels) {
+      const mType = n.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+      const nt = normalizeTitle(n.title);
+      const mk = nt ? `${mType}::${nt}` : '';
+      if (mk && !novelByMediaAndNormTitle.has(mk)) {
+        novelByMediaAndNormTitle.set(mk, n);
       }
-      chapters = (metas || []).map((m) => joinChapterMetaAndBody(m, bodyMap.get(m.key)));
-      glossary = gRows;
-    } else {
-      const novelById = new Map(novels.map((n) => [n.id, n]));
-      const novelByMediaAndNormTitle = new Map();
-      for (const n of novels) {
-        const mType = n.mediaType === 'webtoon' ? 'webtoon' : 'novel';
-        const nt = normalizeTitle(n.title);
-        const mk = nt ? `${mType}::${nt}` : '';
-        if (mk && !novelByMediaAndNormTitle.has(mk)) {
-          novelByMediaAndNormTitle.set(mk, n);
-        }
-      }
-
-      const candidateIds = new Set();
-      incomingNovels.forEach((rawNovel) => {
-        if (!rawNovel || typeof rawNovel !== 'object') return;
-        const incomingId = rawNovel.id ? String(rawNovel.id).trim() : '';
-        const incomingMediaType = rawNovel.mediaType === 'webtoon' ? 'webtoon' : 'novel';
-        const idMatch = incomingId ? novelById.get(incomingId) : null;
-        if (
-          idMatch &&
-          ((idMatch.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incomingMediaType ||
-            (incomingMediaType === 'webtoon' && incomingId.startsWith('webtoon_')))
-        ) {
-          candidateIds.add(idMatch.id);
-        }
-        const nt = normalizeTitle(rawNovel.title);
-        const mk = nt ? `${incomingMediaType}::${nt}` : '';
-        const titleMatch = mk ? novelByMediaAndNormTitle.get(mk) : null;
-        if (titleMatch) {
-          candidateIds.add(titleMatch.id);
-        }
-      });
-
-      [chapters, glossary] = await Promise.all([
-        listFullChaptersByNovelIds(candidateIds),
-        listRowsByNovelIds(STORES.GLOSSARY, candidateIds)
-      ]);
     }
 
-    const result = computeLibraryMerge({ novels, chapters, glossary }, incomingNovels);
+    const matchExistingNovel = (rawNovel) => {
+      if (!rawNovel || typeof rawNovel !== 'object') return null;
+      const incomingId = rawNovel.id ? String(rawNovel.id).trim() : '';
+      const incomingMediaType = rawNovel.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+      const idMatch = incomingId ? novelById.get(incomingId) : null;
+      const isWebtoonIdUpgrade =
+        incomingMediaType === 'webtoon' && incomingId.startsWith('webtoon_') && Boolean(idMatch);
+      if (
+        idMatch &&
+        ((idMatch.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incomingMediaType || isWebtoonIdUpgrade)
+      ) {
+        return idMatch;
+      }
+      const nt = normalizeTitle(rawNovel.title);
+      const mk = nt ? `${incomingMediaType}::${nt}` : '';
+      return mk ? novelByMediaAndNormTitle.get(mk) || null : null;
+    };
+
+    const glossaryNovelIds = new Set();
+    const pointLookupMetaKeys = new Set();
+    const fullMetaScanNovelIds = new Set();
+    const incomingChaptersByMatchedNovel = new Map();
+
+    allIncomingNovels.forEach((rawNovel) => {
+      const matched = matchExistingNovel(rawNovel);
+      if (!matched) return;
+      const nid = matched.id;
+
+      if (Array.isArray(rawNovel.glossary) && rawNovel.glossary.length > 0) {
+        glossaryNovelIds.add(nid);
+      }
+
+      const incomingChapters = Array.isArray(rawNovel.chapters) ? rawNovel.chapters : [];
+      if (!incomingChapters.length) return;
+
+      if (!incomingChaptersByMatchedNovel.has(nid)) {
+        incomingChaptersByMatchedNovel.set(nid, []);
+      }
+      let needsFullMetaScan = false;
+      for (let cIdx = 0; cIdx < incomingChapters.length; cIdx++) {
+        const rawCh = incomingChapters[cIdx];
+        if (!rawCh || typeof rawCh !== 'object') continue;
+        const chTitle = String(rawCh.title || '').trim() || `第 ${cIdx + 1} 話`;
+        const hasExplicitId = Boolean(rawCh.id && String(rawCh.id).trim());
+        const chId = hasExplicitId ? String(rawCh.id).trim() : '';
+        const parsedLoc = extractVolumeAndChapter(chTitle, chId);
+        const volumeNum =
+          Number.isInteger(rawCh.volumeNum) && rawCh.volumeNum > 0
+            ? rawCh.volumeNum
+            : parsedLoc.volumeNum;
+        const chapterNum = Number.isInteger(rawCh.chapterNum) ? rawCh.chapterNum : parsedLoc.chapterNum;
+        const mergeKey = buildChapterMergeKey({ title: chTitle, id: chId, volumeNum, chapterNum });
+
+        if (
+          Number.isInteger(rawCh.partIndex) &&
+          rawCh.partIndex >= 0 &&
+          Number.isInteger(rawCh.partCount) &&
+          rawCh.partCount > 1
+        ) {
+          const blocks = Array.isArray(rawCh.paragraphs)
+            ? rawCh.paragraphs.map(normalizeParagraphBlock)
+            : [];
+          rawCh._partSig = hashString64(JSON.stringify(blocks));
+        }
+
+        incomingChaptersByMatchedNovel.get(nid).push({
+          rawCh,
+          mergeKey,
+          volumeNum,
+          chapterNum,
+          chId
+        });
+
+        if (hasExplicitId) {
+          needsFullMetaScan = true;
+        } else {
+          pointLookupMetaKeys.add(`${nid}::${mergeKey}`);
+          if (volumeNum === 1 && chapterNum !== null) {
+            pointLookupMetaKeys.add(`${nid}::num:${chapterNum}`);
+          }
+        }
+      }
+
+      if (needsFullMetaScan) {
+        fullMetaScanNovelIds.add(nid);
+      }
+    });
+
+    const db = await openDB();
+    const glossaryPromise = glossaryNovelIds.size
+      ? listRowsByNovelIds(STORES.GLOSSARY, glossaryNovelIds)
+      : Promise.resolve([]);
+
+    const metasPromise =
+      pointLookupMetaKeys.size || fullMetaScanNovelIds.size
+        ? (async () => {
+            const tx = db.transaction(STORES.CHAPTERS, 'readonly');
+            const txPromise = txDone(tx);
+            const store = tx.objectStore(STORES.CHAPTERS);
+            const idx = store.index('by_novel');
+            const metaByKey = new Map();
+            const tasks = [];
+            for (const nid of fullMetaScanNovelIds) {
+              tasks.push(
+                reqToPromise(idx.getAll(IDBKeyRange.only(nid))).then((rows) => {
+                  for (const m of rows || []) {
+                    if (m && m.key) metaByKey.set(m.key, m);
+                  }
+                })
+              );
+            }
+            for (const k of pointLookupMetaKeys) {
+              tasks.push(
+                reqToPromise(store.get(k)).then((m) => {
+                  if (m && m.key) metaByKey.set(m.key, m);
+                })
+              );
+            }
+            await Promise.all(tasks);
+            await txPromise;
+            return Array.from(metaByKey.values());
+          })()
+        : Promise.resolve([]);
+
+    const [chapterMetas, glossary] = await Promise.all([metasPromise, glossaryPromise]);
+
+    // Strictly O(1) point lookups on CHAPTER_BODIES: never call getAll
+    const metaByNovelMergeKey = new Map();
+    const metaByNovelRawId = new Map();
+    for (const m of chapterMetas) {
+      const mk = m.mergeKey || buildChapterMergeKey(m);
+      metaByNovelMergeKey.set(`${m.novelId}::${mk}`, m);
+      if (m.id) metaByNovelRawId.set(`${m.novelId}::${m.id}`, m);
+    }
+
+    const incomingGroupedByMetaKey = new Map();
+    for (const [nid, items] of incomingChaptersByMatchedNovel.entries()) {
+      for (const item of items) {
+        let meta = metaByNovelMergeKey.get(`${nid}::${item.mergeKey}`) || null;
+        if (!meta && item.volumeNum === 1 && item.chapterNum !== null) {
+          const legacyVol1 = metaByNovelMergeKey.get(`${nid}::num:${item.chapterNum}`) || null;
+          if (
+            legacyVol1 &&
+            !Number.isInteger(legacyVol1.volumeNum) &&
+            extractVolumeAndChapter(legacyVol1.title, legacyVol1.id).volumeNum === null
+          ) {
+            meta = legacyVol1;
+          }
+        }
+        if (!meta && item.chId) {
+          meta = metaByNovelRawId.get(`${nid}::${item.chId}`) || null;
+        }
+        if (!meta || !meta.key) continue;
+        if (!incomingGroupedByMetaKey.has(meta.key)) {
+          incomingGroupedByMetaKey.set(meta.key, { meta, items: [] });
+        }
+        incomingGroupedByMetaKey.get(meta.key).items.push(item.rawCh);
+      }
+    }
+
+    const bodyKeysToFetch = new Set();
+    for (const [chKey, group] of incomingGroupedByMetaKey.entries()) {
+      const { meta, items } = group;
+      const nonChunked = items.filter(
+        (ch) => !(Number.isInteger(ch.partIndex) && ch.partIndex >= 0 && Number.isInteger(ch.partCount) && ch.partCount > 1)
+      );
+      if (nonChunked.length > 0) {
+        if (!meta.contentSig) {
+          bodyKeysToFetch.add(chKey);
+        }
+        continue;
+      }
+
+      const existingWasChunked = Number.isInteger(meta.partCount) && meta.partCount > 1;
+      if (!existingWasChunked) continue;
+
+      const metaPartSigs = meta.partSigs && typeof meta.partSigs === 'object' ? meta.partSigs : null;
+      const hasReceivedParts = Array.isArray(meta.receivedParts) && meta.receivedParts.length > 0;
+      let needsBody = false;
+
+      for (const ch of items) {
+        if (ch.partIndex >= ch.partCount) continue;
+        const incomingChunkGen = String(ch.chunkGen || ch.generation || '').trim();
+        const sameGen =
+          meta.partCount === ch.partCount &&
+          (!incomingChunkGen || !meta.chunkGen || meta.chunkGen === incomingChunkGen);
+        if (!sameGen) {
+          // Either stale older chunk (ignored) or generation reset (old parts discarded): 0 body read needed
+          continue;
+        }
+        if (metaPartSigs && metaPartSigs[String(ch.partIndex)] === ch._partSig) {
+          continue;
+        }
+        if (!metaPartSigs || hasReceivedParts) {
+          needsBody = true;
+          break;
+        }
+      }
+
+      if (needsBody) {
+        bodyKeysToFetch.add(chKey);
+      }
+    }
+
+    const bodyMap = new Map();
+    if (bodyKeysToFetch.size > 0) {
+      const tx = db.transaction(STORES.CHAPTER_BODIES, 'readonly');
+      const txPromise = txDone(tx);
+      const bodyStore = tx.objectStore(STORES.CHAPTER_BODIES);
+      const keys = Array.from(bodyKeysToFetch);
+      const bodies = await Promise.all(keys.map((k) => reqToPromise(bodyStore.get(k))));
+      await txPromise;
+      for (const b of bodies) {
+        if (b && b.key) bodyMap.set(b.key, b);
+      }
+    }
+
+    const preparedChapters = chapterMetas.map((m) =>
+      bodyMap.has(m.key) ? joinChapterMetaAndBody(m, bodyMap.get(m.key)) : m
+    );
+
+    const result = computeLibraryMerge({ novels, chapters: preparedChapters, glossary }, allIncomingNovels);
     const novelIdsReceivingChapters = new Set(result.chaptersToPut.map((c) => c && c.novelId).filter(Boolean));
     const novelPutById = new Map();
     result.novelsToPut.forEach((n) => {
@@ -1651,7 +2170,6 @@
       }
     });
 
-    const db = await openDB();
     const tx = db.transaction(
       [STORES.NOVELS, STORES.CHAPTERS, STORES.CHAPTER_BODIES, STORES.GLOSSARY],
       'readwrite'
@@ -1670,7 +2188,25 @@
     result.glossaryToPut.forEach((g) => glossaryStore.put(g));
 
     await txDone(tx);
-    return result.stats;
+
+    const perEntry = entryRanges.map(({ start, end }) => {
+      const ids = [];
+      for (let i = start; i < end; i++) {
+        const nid = result.entryNovelIds[i];
+        if (nid && !ids.includes(nid)) ids.push(nid);
+      }
+      return {
+        primaryNovelId: ids[0] || null,
+        touchedNovelIds: ids
+      };
+    });
+
+    return { stats: result.stats, perEntry };
+  }
+
+  async function mergeLibraryPayload(payload, options = {}) {
+    const res = await mergeLibraryPayloadsBatch([{ payload, options }]);
+    return res.stats;
   }
 
   async function exportProgressAndSettings() {
@@ -1758,6 +2294,8 @@
           id: c.id,
           title: c.title,
           mediaType: c.mediaType === 'webtoon' ? 'webtoon' : 'novel',
+          ...(Number.isInteger(c.volumeNum) && c.volumeNum > 0 ? { volumeNum: c.volumeNum } : {}),
+          ...(Number.isInteger(c.chapterNum) ? { chapterNum: c.chapterNum } : {}),
           sourceUrl: c.sourceUrl || '',
           summary: c.summary || '',
           ...(Array.isArray(c.notes) && c.notes.length ? { notes: c.notes } : {}),
@@ -1859,6 +2397,8 @@
         id: c.id,
         title: c.title,
         mediaType: c.mediaType === 'webtoon' ? 'webtoon' : 'novel',
+        ...(Number.isInteger(c.volumeNum) && c.volumeNum > 0 ? { volumeNum: c.volumeNum } : {}),
+        ...(Number.isInteger(c.chapterNum) ? { chapterNum: c.chapterNum } : {}),
         sourceUrl: c.sourceUrl || '',
         summary: c.summary || '',
         ...(Array.isArray(c.notes) && c.notes.length ? { notes: c.notes } : {}),
@@ -2124,7 +2664,9 @@
           if (!chaptersByNovel.has(ch.novelId)) chaptersByNovel.set(ch.novelId, []);
           chaptersByNovel.get(ch.novelId).push({
             key: ch.key,
+            id: ch.id,
             title: ch.title || '',
+            volumeNum: Number.isInteger(ch.volumeNum) && ch.volumeNum > 0 ? ch.volumeNum : null,
             chapterNum: ch.chapterNum,
             sortOrder: ch.sortOrder,
             createdAt: ch.createdAt || 0,
@@ -2476,15 +3018,19 @@
       }
     }
 
-    const validWebtoonChaptersByNovelAndNum = new Map();
+    const validWebtoonChaptersByNovelAndKey = new Map();
     for (const meta of chapterMetaByKey.values()) {
       if (!meta || !validWebtoonNovelIds.has(meta.novelId)) continue;
-      if (meta.chapterNum === null || meta.chapterNum === undefined) continue;
-      validWebtoonChaptersByNovelAndNum.set(`${meta.novelId}::${meta.chapterNum}`, {
+      const mk = meta.mergeKey || buildChapterMergeKey(meta);
+      const info = {
         hasValidWebtoonImages: meta.hasValidWebtoonImages,
         partCount: meta.partCount,
         receivedPartsCount: meta.receivedPartsCount
-      });
+      };
+      validWebtoonChaptersByNovelAndKey.set(`${meta.novelId}::${mk}`, info);
+      if (meta.chapterNum !== null && meta.chapterNum !== undefined) {
+        validWebtoonChaptersByNovelAndKey.set(`${meta.novelId}::num:${meta.chapterNum}`, info);
+      }
     }
 
     const manifestKeysToDelete = [];
@@ -2508,9 +3054,14 @@
       } else if (brokenChapterKeys.length > 0) {
         shouldClear = true;
       } else {
-        const chNum = extractChapterNumber(baseName);
-        if (chNum !== null) {
-          const info = validWebtoonChaptersByNovelAndNum.get(`${rec.novelId}::${chNum}`);
+        const loc = extractVolumeAndChapter(baseName);
+        if (loc.chapterNum !== null) {
+          const lookupKey = loc.volumeNum !== null
+            ? `${rec.novelId}::vol:${loc.volumeNum}:num:${loc.chapterNum}`
+            : `${rec.novelId}::num:${loc.chapterNum}`;
+          const info =
+            validWebtoonChaptersByNovelAndKey.get(lookupKey) ||
+            validWebtoonChaptersByNovelAndKey.get(`${rec.novelId}::num:${loc.chapterNum}`);
           if (
             !info ||
             !info.hasValidWebtoonImages ||
@@ -2681,12 +3232,15 @@
     STORES,
     uid,
     normalizeTitle,
+    extractVolumeAndChapter,
     extractChapterNumber,
     isGenericChapterTitle,
+    resolveChapterTitle,
     buildChapterMergeKey,
     normalizeNotesList,
     normalizeParagraphBlock,
     normalizeChapterInput,
+    reconstructChapterParts,
     splitChapterRecord,
     joinChapterMetaAndBody,
     isWebtoonParagraphList,
@@ -2716,6 +3270,7 @@
     removeBookmark,
     getSetting,
     setSetting,
+    mergeLibraryPayloadsBatch,
     mergeLibraryPayload,
     computeNovelMerge,
     mergeNovels,

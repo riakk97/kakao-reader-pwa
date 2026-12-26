@@ -14,7 +14,7 @@
   const PROGRESS_FILE_PATTERN = /kkp-(?:reader-)?progress/i;
   const IGNORED_FILENAME_PATTERN = /^(?:ocr_blocks|zh_blocks|manifest)\.json$/i;
   const MAX_BATCH_FILES = 15;
-  const MAX_BATCH_BYTES = 4 * 1024 * 1024; // 4 MB
+  const MAX_BATCH_BYTES = Math.floor(7.2 * 1024 * 1024); // ~7.2 MB (7,549,747 bytes)
   const MAX_TRUNCATION_ROUNDS = 24;
 
   let _trackerStatusCache = null;
@@ -669,10 +669,18 @@
     return (2 * intersection) / (s1.length - 1 + (s2.length - 1));
   }
 
+  function hasSharedBigram(s1, s2) {
+    if (s1.length < 2 || s2.length < 2) return false;
+    for (let i = 0; i < s1.length - 1; i++) {
+      if (s2.includes(s1.slice(i, i + 2))) return true;
+    }
+    return false;
+  }
+
   function isOrderedSubsequence(shortStr, longStr) {
     const s1 = ReaderDB.normalizeTitle(shortStr).replace(/\s+/g, '');
     const s2 = ReaderDB.normalizeTitle(longStr).replace(/\s+/g, '');
-    if (s1.length < 2 || s2.length < s1.length) return false;
+    if (!s1 || !s2 || s2.length < s1.length) return false;
 
     const seq1 = extractSequelMarkers(s1);
     const seq2 = extractSequelMarkers(s2);
@@ -680,11 +688,26 @@
       return false;
     }
 
+    if (s1 === s2) return s1.length >= 2;
+    if (s1.length < 3) return false;
+    if (s1.length / s2.length < 0.25) return false;
+
     let i = 0;
     for (let j = 0; j < s2.length && i < s1.length; j++) {
       if (s1[i] === s2[j]) i++;
     }
-    return i === s1.length;
+    if (i !== s1.length) return false;
+    if (s1.length === 3 && !hasSharedBigram(s1, s2)) return false;
+    return true;
+  }
+
+  function isReverseSubsequenceMatch(existingName, candidateTitle) {
+    const s1 = ReaderDB.normalizeTitle(existingName).replace(/\s+/g, '');
+    const s2 = ReaderDB.normalizeTitle(candidateTitle).replace(/\s+/g, '');
+    if (s1.length < 4 || s2.length < s1.length) return false;
+    if (s1.length / s2.length < 1 / 3) return false;
+    if (!hasSharedBigram(s1, s2)) return false;
+    return isOrderedSubsequence(s1, s2);
   }
 
   function getNovelNames(novel) {
@@ -728,7 +751,7 @@
 
       if (subMatches.length === 0) {
         const revSubMatches = novels.filter((n) =>
-          getNovelNames(n).some((name) => isOrderedSubsequence(name, clean))
+          getNovelNames(n).some((name) => isReverseSubsequenceMatch(name, clean))
         );
         if (revSubMatches.length === 1) return revSubMatches[0];
       }
@@ -846,7 +869,7 @@
 
       if (explicitTitle) {
         const placeholders = nPool.filter((n) => isFolderNovelPlaceholder(n.id));
-        const subMatched = placeholders.filter((n) => isOrderedSubsequence(n.title, explicitTitle));
+        const subMatched = placeholders.filter((n) => isReverseSubsequenceMatch(n.title, explicitTitle));
         if (subMatched.length === 1) {
           return { ...rawNovel, id: subMatched[0].id, preferTitle: true };
         }
@@ -1262,6 +1285,28 @@
     let updatedTerms = 0;
     let trackerUpdated = false;
 
+    const accumulateByNovel = (statsObj) => {
+      if (!statsObj || !statsObj.byNovel) return;
+      for (const [nid, info] of Object.entries(statsObj.byNovel)) {
+        if (!byNovel[nid]) {
+          byNovel[nid] = {
+            title: info.title || '',
+            addedChapters: 0,
+            updatedChapters: 0,
+            addedTerms: 0,
+            updatedTerms: 0
+          };
+        }
+        if (info.title) byNovel[nid].title = info.title;
+        byNovel[nid].addedChapters += info.addedChapters || 0;
+        byNovel[nid].updatedChapters += info.updatedChapters || 0;
+        byNovel[nid].addedTerms += info.addedTerms || 0;
+        byNovel[nid].updatedTerms += info.updatedTerms || 0;
+      }
+    };
+
+    let effectiveMaxBytes = options.maxBatchBytes || MAX_BATCH_BYTES;
+
     while (queue.length > 0) {
       const batch = queue.shift();
       const batchIds = batch.map((f) => String(f.id));
@@ -1298,6 +1343,10 @@
           : [];
 
       const returnedIds = new Set();
+      const workingNovels = currentNovels.map((n) => ({ ...n }));
+      const manifestBatch = [];
+      const pendingMerges = [];
+
       for (const item of rawItems) {
         if (!item || !item.id) continue;
         const fid = String(item.id);
@@ -1331,21 +1380,15 @@
             status: 'ignored',
             updatedAt: Date.now()
           };
-          await db.putSyncManifestBatch([ignoredRec]);
+          manifestBatch.push(ignoredRec);
           manifestById.set(fid, ignoredRec);
           ignoredCount++;
-          onProgress({
-            phase: 'downloading',
-            message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
-            current: processedCount,
-            total: totalPending
-          });
           continue;
         }
 
         const classification = classifyCloudPayload(payload);
         if (classification.kind === 'tracker-status') {
-          saveTrackerStatus(payload);
+          saveTrackerStatus(payload, db);
           trackerUpdated = true;
           const trackerRec = {
             fileId: fid,
@@ -1359,15 +1402,9 @@
             status: 'synced',
             updatedAt: Date.now()
           };
-          await db.putSyncManifestBatch([trackerRec]);
+          manifestBatch.push(trackerRec);
           manifestById.set(fid, trackerRec);
           syncedCount++;
-          onProgress({
-            phase: 'downloading',
-            message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
-            current: processedCount,
-            total: totalPending
-          });
           continue;
         }
         if (classification.kind === 'ignored') {
@@ -1383,15 +1420,9 @@
             status: 'ignored',
             updatedAt: Date.now()
           };
-          await db.putSyncManifestBatch([ignoredRec]);
+          manifestBatch.push(ignoredRec);
           manifestById.set(fid, ignoredRec);
           ignoredCount++;
-          onProgress({
-            phase: 'downloading',
-            message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
-            current: processedCount,
-            total: totalPending
-          });
           continue;
         }
 
@@ -1399,84 +1430,192 @@
           { id: fid, name, folder, size, modifiedTime },
           payload,
           classification.kind,
-          { novels: currentNovels, manifestById, folderToNovelId }
+          { novels: workingNovels, manifestById, folderToNovelId }
         );
-
-        const stats = await db.mergeLibraryPayload(resolved.payloadForMerge, resolved.mergeOptions);
-        currentNovels = await db.listNovels();
-
-        const touchedIds = Array.isArray(stats.touchedNovelIds) && stats.touchedNovelIds.length
-          ? stats.touchedNovelIds
-          : stats.primaryNovelId
-            ? [stats.primaryNovelId]
-            : [];
-        const fileNovelId = stats.primaryNovelId || touchedIds[0] || null;
-        if (fileNovelId && !primaryNovelId) {
-          primaryNovelId = fileNovelId;
-        }
+        const mergeOptions = { ...(resolved.mergeOptions || {}), modifiedTime };
         const fileMediaType =
           classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
-        if (folder && !isSharedContainerFolder(folder) && fileNovelId && classification.kind !== 'library') {
-          folderToNovelId.set(`${fileMediaType}::${folder}`, fileNovelId);
+
+        let extractedNovels = null;
+        try {
+          extractedNovels = ReaderDB.extractIncomingNovels(resolved.payloadForMerge, mergeOptions);
+        } catch {
+          const ignoredRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'ignored',
+            status: 'ignored',
+            updatedAt: Date.now()
+          };
+          manifestBatch.push(ignoredRec);
+          manifestById.set(fid, ignoredRec);
+          ignoredCount++;
+          continue;
         }
 
-        addedChapters += stats.addedChapters || 0;
-        updatedChapters += stats.updatedChapters || 0;
-        addedTerms += stats.addedTerms || 0;
-        updatedTerms += stats.updatedTerms || 0;
-
-        if (stats.byNovel) {
-          for (const [nid, info] of Object.entries(stats.byNovel)) {
-            if (!byNovel[nid]) {
-              byNovel[nid] = {
-                title: info.title || '',
-                addedChapters: 0,
-                updatedChapters: 0,
-                addedTerms: 0,
-                updatedTerms: 0
-              };
+        for (const inc of extractedNovels) {
+          if (!inc || typeof inc !== 'object') continue;
+          const incMedia = inc.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+          const incId = inc.id ? String(inc.id).trim() : '';
+          const incNorm = ReaderDB.normalizeTitle(inc.title);
+          let matched = incId
+            ? workingNovels.find((n) => n.id === incId && ((n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incMedia || (incMedia === 'webtoon' && incId.startsWith('webtoon_'))))
+            : null;
+          if (!matched && incNorm) {
+            matched = workingNovels.find(
+              (n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incMedia && ReaderDB.normalizeTitle(n.title) === incNorm
+            );
+          }
+          if (!matched) {
+            const provId =
+              incId && !workingNovels.some((n) => n.id === incId)
+                ? incId
+                : ReaderDB.uid(incMedia === 'webtoon' ? 'webtoon' : 'novel');
+            const provNovel = {
+              id: provId,
+              title: inc.title,
+              mediaType: incMedia,
+              ...(Array.isArray(inc.aliases) && inc.aliases.length ? { aliases: inc.aliases } : {})
+            };
+            workingNovels.push(provNovel);
+            if (extractedNovels.length === 1 && !mergeOptions.activeNovelId) {
+              inc.id = provId;
+              mergeOptions.activeNovelId = provId;
             }
-            if (info.title) byNovel[nid].title = info.title;
-            byNovel[nid].addedChapters += info.addedChapters || 0;
-            byNovel[nid].updatedChapters += info.updatedChapters || 0;
-            byNovel[nid].addedTerms += info.addedTerms || 0;
-            byNovel[nid].updatedTerms += info.updatedTerms || 0;
+            if (folder && !isSharedContainerFolder(folder) && classification.kind !== 'library') {
+              folderToNovelId.set(`${fileMediaType}::${folder}`, provId);
+            }
+          } else if (folder && !isSharedContainerFolder(folder) && classification.kind !== 'library') {
+            folderToNovelId.set(`${fileMediaType}::${folder}`, matched.id);
           }
         }
 
-        const syncedRec = {
-          fileId: fid,
+        pendingMerges.push({
+          fid,
           name,
           folder,
           size,
           modifiedTime,
-          novelId: fileNovelId,
-          novelIds: touchedIds,
-          mediaType: fileMediaType,
-          payloadKind: classification.kind,
-          status: 'synced',
-          updatedAt: Date.now()
-        };
-        await db.putSyncManifestBatch([syncedRec]);
-        manifestById.set(fid, syncedRec);
-        syncedCount++;
-
-        onProgress({
-          phase: 'downloading',
-          message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
-          current: processedCount,
-          total: totalPending
+          classification,
+          fileMediaType,
+          payloadForMerge: resolved.payloadForMerge,
+          mergeOptions,
+          incomingNovels: extractedNovels
         });
       }
 
+      if (pendingMerges.length > 0) {
+        if (typeof db.mergeLibraryPayloadsBatch === 'function') {
+          const batchOut = await db.mergeLibraryPayloadsBatch(
+            pendingMerges.map((m) => ({
+              payload: m.payloadForMerge,
+              options: m.mergeOptions,
+              incomingNovels: m.incomingNovels
+            }))
+          );
+          const stats = batchOut?.stats || {};
+          addedChapters += stats.addedChapters || 0;
+          updatedChapters += stats.updatedChapters || 0;
+          addedTerms += stats.addedTerms || 0;
+          updatedTerms += stats.updatedTerms || 0;
+          accumulateByNovel(stats);
+
+          pendingMerges.forEach((m, idx) => {
+            const entryInfo = batchOut?.perEntry?.[idx] || {};
+            const touchedIds = Array.isArray(entryInfo.touchedNovelIds) && entryInfo.touchedNovelIds.length
+              ? entryInfo.touchedNovelIds
+              : entryInfo.primaryNovelId
+                ? [entryInfo.primaryNovelId]
+                : [];
+            const fileNovelId = entryInfo.primaryNovelId || touchedIds[0] || null;
+            if (fileNovelId && !primaryNovelId) primaryNovelId = fileNovelId;
+            if (m.folder && !isSharedContainerFolder(m.folder) && fileNovelId && m.classification.kind !== 'library') {
+              folderToNovelId.set(`${m.fileMediaType}::${m.folder}`, fileNovelId);
+            }
+            const syncedRec = {
+              fileId: m.fid,
+              name: m.name,
+              folder: m.folder,
+              size: m.size,
+              modifiedTime: m.modifiedTime,
+              novelId: fileNovelId,
+              novelIds: touchedIds,
+              mediaType: m.fileMediaType,
+              payloadKind: m.classification.kind,
+              status: 'synced',
+              updatedAt: Date.now()
+            };
+            manifestBatch.push(syncedRec);
+            manifestById.set(m.fid, syncedRec);
+            syncedCount++;
+          });
+        } else {
+          for (const m of pendingMerges) {
+            const stats = await db.mergeLibraryPayload(m.payloadForMerge, m.mergeOptions);
+            const touchedIds = Array.isArray(stats.touchedNovelIds) && stats.touchedNovelIds.length
+              ? stats.touchedNovelIds
+              : stats.primaryNovelId
+                ? [stats.primaryNovelId]
+                : [];
+            const fileNovelId = stats.primaryNovelId || touchedIds[0] || null;
+            if (fileNovelId && !primaryNovelId) primaryNovelId = fileNovelId;
+            if (m.folder && !isSharedContainerFolder(m.folder) && fileNovelId && m.classification.kind !== 'library') {
+              folderToNovelId.set(`${m.fileMediaType}::${m.folder}`, fileNovelId);
+            }
+            addedChapters += stats.addedChapters || 0;
+            updatedChapters += stats.updatedChapters || 0;
+            addedTerms += stats.addedTerms || 0;
+            updatedTerms += stats.updatedTerms || 0;
+            accumulateByNovel(stats);
+            const syncedRec = {
+              fileId: m.fid,
+              name: m.name,
+              folder: m.folder,
+              size: m.size,
+              modifiedTime: m.modifiedTime,
+              novelId: fileNovelId,
+              novelIds: touchedIds,
+              mediaType: m.fileMediaType,
+              payloadKind: m.classification.kind,
+              status: 'synced',
+              updatedAt: Date.now()
+            };
+            manifestBatch.push(syncedRec);
+            manifestById.set(m.fid, syncedRec);
+            syncedCount++;
+          }
+        }
+        currentNovels = await db.listNovels();
+      }
+
+      if (manifestBatch.length > 0) {
+        await db.putSyncManifestBatch(manifestBatch);
+      }
+
+      onProgress({
+        phase: 'downloading',
+        message: `下載 ${processedCount}/${totalPending} 個新檔案…`,
+        current: processedCount,
+        total: totalPending
+      });
+
       // 8MB truncation guard: unreturned IDs MUST NOT be marked as synced.
       const unreturned = batch.filter((f) => !returnedIds.has(String(f.id)));
+      const madeProgress = unreturned.length < batch.length;
       if (unreturned.length > 0) {
-        if (returnedIds.size > 0 && truncationRounds < MAX_TRUNCATION_ROUNDS) {
+        if (madeProgress && truncationRounds < MAX_TRUNCATION_ROUNDS) {
           truncationRounds++;
+          if (!options.maxBatchBytes) {
+            effectiveMaxBytes = Math.max(2 * 1024 * 1024, Math.floor(effectiveMaxBytes * 0.75));
+          }
           const retryBatches = buildSyncBatches(unreturned, {
             maxFiles: options.maxBatchFiles || MAX_BATCH_FILES,
-            maxBytes: options.maxBatchBytes || MAX_BATCH_BYTES
+            maxBytes: effectiveMaxBytes
           });
           queue.unshift(...retryBatches);
         } else {
@@ -1712,9 +1851,15 @@
     for (const f of files) {
       const base = String(f.name || '').normalize('NFC').replace(/\.json$/i, '').replace(/_pwa_p\d+$/i, '').trim();
       if (/預載|preload|backup|library/i.test(base)) continue;
-      const n = ReaderDB.extractChapterNumber(base);
-      if (n !== null) nums.add(n);
-      else unnumbered++;
+      const loc =
+        typeof ReaderDB.extractVolumeAndChapter === 'function'
+          ? ReaderDB.extractVolumeAndChapter(base)
+          : { volumeNum: null, chapterNum: ReaderDB.extractChapterNumber(base) };
+      if (loc.chapterNum !== null) {
+        nums.add(loc.volumeNum !== null ? `v${loc.volumeNum}:${loc.chapterNum}` : `e${loc.chapterNum}`);
+      } else {
+        unnumbered++;
+      }
     }
     return nums.size + unnumbered;
   }
@@ -2011,6 +2156,28 @@
     let addedTerms = 0;
     let updatedTerms = 0;
 
+    const accumulateByNovel = (statsObj) => {
+      if (!statsObj || !statsObj.byNovel) return;
+      for (const [nid, info] of Object.entries(statsObj.byNovel)) {
+        if (!byNovel[nid]) {
+          byNovel[nid] = {
+            title: info.title || '',
+            addedChapters: 0,
+            updatedChapters: 0,
+            addedTerms: 0,
+            updatedTerms: 0
+          };
+        }
+        if (info.title) byNovel[nid].title = info.title;
+        byNovel[nid].addedChapters += info.addedChapters || 0;
+        byNovel[nid].updatedChapters += info.updatedChapters || 0;
+        byNovel[nid].addedTerms += info.addedTerms || 0;
+        byNovel[nid].updatedTerms += info.updatedTerms || 0;
+      }
+    };
+
+    let effectiveMaxBytes = options.maxBatchBytes || MAX_BATCH_BYTES;
+
     while (queue.length > 0) {
       const batch = queue.shift();
       const batchIds = batch.map((f) => String(f.id));
@@ -2044,6 +2211,11 @@
           : [];
 
       const returnedIds = new Set();
+      const workingNovels = currentNovels.map((n) => ({ ...n }));
+      const manifestBatch = [];
+      const pendingMerges = [];
+      let provisionalPrimaryId = primaryNovelId;
+
       for (const item of rawItems) {
         if (!item || !item.id) continue;
         const fid = String(item.id);
@@ -2077,7 +2249,7 @@
             status: 'ignored',
             updatedAt: Date.now()
           };
-          await db.putSyncManifestBatch([ignoredRec]);
+          manifestBatch.push(ignoredRec);
           manifestById.set(fid, ignoredRec);
           ignoredCount++;
           continue;
@@ -2101,7 +2273,7 @@
             status: 'ignored',
             updatedAt: Date.now()
           };
-          await db.putSyncManifestBatch([ignoredRec]);
+          manifestBatch.push(ignoredRec);
           manifestById.set(fid, ignoredRec);
           ignoredCount++;
           continue;
@@ -2111,22 +2283,22 @@
           { id: fid, name, folder, size, modifiedTime },
           payload,
           classification.kind,
-          { novels: currentNovels, manifestById, folderToNovelId }
+          { novels: workingNovels, manifestById, folderToNovelId }
         );
 
-        const mergeOptions = { ...(resolved.mergeOptions || {}) };
+        const mergeOptions = { ...(resolved.mergeOptions || {}), modifiedTime };
         if (bookHint && classification.kind !== 'library') {
-          const fileMediaType =
+          const hintMediaType =
             classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' || bookHint.mediaType === 'webtoon'
               ? 'webtoon'
               : 'novel';
-          mergeOptions.mediaType = fileMediaType;
+          mergeOptions.mediaType = hintMediaType;
           if (bookHint.cover) {
             mergeOptions.cover = bookHint.cover;
             mergeOptions.preferCover = true;
           }
-          if (primaryNovelId && currentNovels.some((n) => n.id === primaryNovelId)) {
-            mergeOptions.activeNovelId = primaryNovelId;
+          if (provisionalPrimaryId && workingNovels.some((n) => n.id === provisionalPrimaryId)) {
+            mergeOptions.activeNovelId = provisionalPrimaryId;
           } else if (bookHint.novelId) {
             mergeOptions.activeNovelId = bookHint.novelId;
           }
@@ -2141,81 +2313,192 @@
           }
         }
 
-        const stats = await db.mergeLibraryPayload(resolved.payloadForMerge, mergeOptions);
-        currentNovels = await db.listNovels();
-
-        const touchedIds = Array.isArray(stats.touchedNovelIds) && stats.touchedNovelIds.length
-          ? stats.touchedNovelIds
-          : stats.primaryNovelId
-            ? [stats.primaryNovelId]
-            : [];
-        const fileNovelId = stats.primaryNovelId || touchedIds[0] || null;
-        if (fileNovelId && !primaryNovelId) {
-          primaryNovelId = fileNovelId;
-        }
         const fileMediaType =
           classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
-        if (folder && !isSharedContainerFolder(folder) && fileNovelId && classification.kind !== 'library') {
-          folderToNovelId.set(`${fileMediaType}::${folder}`, fileNovelId);
+
+        let extractedNovels = null;
+        try {
+          extractedNovels = ReaderDB.extractIncomingNovels(resolved.payloadForMerge, mergeOptions);
+        } catch {
+          const ignoredRec = {
+            fileId: fid,
+            name,
+            folder,
+            size,
+            modifiedTime,
+            novelId: null,
+            novelIds: [],
+            payloadKind: 'ignored',
+            status: 'ignored',
+            updatedAt: Date.now()
+          };
+          manifestBatch.push(ignoredRec);
+          manifestById.set(fid, ignoredRec);
+          ignoredCount++;
+          continue;
         }
 
-        addedChapters += stats.addedChapters || 0;
-        updatedChapters += stats.updatedChapters || 0;
-        addedTerms += stats.addedTerms || 0;
-        updatedTerms += stats.updatedTerms || 0;
-
-        if (stats.byNovel) {
-          for (const [nid, info] of Object.entries(stats.byNovel)) {
-            if (!byNovel[nid]) {
-              byNovel[nid] = {
-                title: info.title || '',
-                addedChapters: 0,
-                updatedChapters: 0,
-                addedTerms: 0,
-                updatedTerms: 0
-              };
+        for (const inc of extractedNovels) {
+          if (!inc || typeof inc !== 'object') continue;
+          const incMedia = inc.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+          const incId = inc.id ? String(inc.id).trim() : '';
+          const incNorm = ReaderDB.normalizeTitle(inc.title);
+          let matched = incId
+            ? workingNovels.find((n) => n.id === incId && ((n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incMedia || (incMedia === 'webtoon' && incId.startsWith('webtoon_'))))
+            : null;
+          if (!matched && incNorm) {
+            matched = workingNovels.find(
+              (n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === incMedia && ReaderDB.normalizeTitle(n.title) === incNorm
+            );
+          }
+          if (!matched) {
+            const provId =
+              incId && !workingNovels.some((n) => n.id === incId)
+                ? incId
+                : ReaderDB.uid(incMedia === 'webtoon' ? 'webtoon' : 'novel');
+            workingNovels.push({
+              id: provId,
+              title: inc.title,
+              mediaType: incMedia,
+              ...(Array.isArray(inc.aliases) && inc.aliases.length ? { aliases: inc.aliases } : {})
+            });
+            if (extractedNovels.length === 1 && !mergeOptions.activeNovelId) {
+              inc.id = provId;
+              mergeOptions.activeNovelId = provId;
             }
-            if (info.title) byNovel[nid].title = info.title;
-            byNovel[nid].addedChapters += info.addedChapters || 0;
-            byNovel[nid].updatedChapters += info.updatedChapters || 0;
-            byNovel[nid].addedTerms += info.addedTerms || 0;
-            byNovel[nid].updatedTerms += info.updatedTerms || 0;
+            if (!provisionalPrimaryId) provisionalPrimaryId = provId;
+            if (folder && !isSharedContainerFolder(folder) && classification.kind !== 'library') {
+              folderToNovelId.set(`${fileMediaType}::${folder}`, provId);
+            }
+          } else {
+            if (!provisionalPrimaryId) provisionalPrimaryId = matched.id;
+            if (folder && !isSharedContainerFolder(folder) && classification.kind !== 'library') {
+              folderToNovelId.set(`${fileMediaType}::${folder}`, matched.id);
+            }
           }
         }
 
-        const syncedRec = {
-          fileId: fid,
+        pendingMerges.push({
+          fid,
           name,
           folder,
           size,
           modifiedTime,
-          novelId: fileNovelId,
-          novelIds: touchedIds,
-          mediaType: fileMediaType,
-          payloadKind: classification.kind,
-          status: 'synced',
-          updatedAt: Date.now()
-        };
-        await db.putSyncManifestBatch([syncedRec]);
-        manifestById.set(fid, syncedRec);
-        syncedCount++;
-
-        onProgress({
-          phase: 'downloading',
-          message: `下載 ${processedCount}/${totalPending}…`,
-          current: processedCount,
-          total: totalPending,
-          bookKey: bookHint?.bookKey || null
+          classification,
+          fileMediaType,
+          payloadForMerge: resolved.payloadForMerge,
+          mergeOptions,
+          incomingNovels: extractedNovels
         });
       }
 
+      if (pendingMerges.length > 0) {
+        if (typeof db.mergeLibraryPayloadsBatch === 'function') {
+          const batchOut = await db.mergeLibraryPayloadsBatch(
+            pendingMerges.map((m) => ({
+              payload: m.payloadForMerge,
+              options: m.mergeOptions,
+              incomingNovels: m.incomingNovels
+            }))
+          );
+          const stats = batchOut?.stats || {};
+          addedChapters += stats.addedChapters || 0;
+          updatedChapters += stats.updatedChapters || 0;
+          addedTerms += stats.addedTerms || 0;
+          updatedTerms += stats.updatedTerms || 0;
+          accumulateByNovel(stats);
+
+          pendingMerges.forEach((m, idx) => {
+            const entryInfo = batchOut?.perEntry?.[idx] || {};
+            const touchedIds = Array.isArray(entryInfo.touchedNovelIds) && entryInfo.touchedNovelIds.length
+              ? entryInfo.touchedNovelIds
+              : entryInfo.primaryNovelId
+                ? [entryInfo.primaryNovelId]
+                : [];
+            const fileNovelId = entryInfo.primaryNovelId || touchedIds[0] || null;
+            if (fileNovelId && !primaryNovelId) primaryNovelId = fileNovelId;
+            if (m.folder && !isSharedContainerFolder(m.folder) && fileNovelId && m.classification.kind !== 'library') {
+              folderToNovelId.set(`${m.fileMediaType}::${m.folder}`, fileNovelId);
+            }
+            const syncedRec = {
+              fileId: m.fid,
+              name: m.name,
+              folder: m.folder,
+              size: m.size,
+              modifiedTime: m.modifiedTime,
+              novelId: fileNovelId,
+              novelIds: touchedIds,
+              mediaType: m.fileMediaType,
+              payloadKind: m.classification.kind,
+              status: 'synced',
+              updatedAt: Date.now()
+            };
+            manifestBatch.push(syncedRec);
+            manifestById.set(m.fid, syncedRec);
+            syncedCount++;
+          });
+        } else {
+          for (const m of pendingMerges) {
+            const stats = await db.mergeLibraryPayload(m.payloadForMerge, m.mergeOptions);
+            const touchedIds = Array.isArray(stats.touchedNovelIds) && stats.touchedNovelIds.length
+              ? stats.touchedNovelIds
+              : stats.primaryNovelId
+                ? [stats.primaryNovelId]
+                : [];
+            const fileNovelId = stats.primaryNovelId || touchedIds[0] || null;
+            if (fileNovelId && !primaryNovelId) primaryNovelId = fileNovelId;
+            if (m.folder && !isSharedContainerFolder(m.folder) && fileNovelId && m.classification.kind !== 'library') {
+              folderToNovelId.set(`${m.fileMediaType}::${m.folder}`, fileNovelId);
+            }
+            addedChapters += stats.addedChapters || 0;
+            updatedChapters += stats.updatedChapters || 0;
+            addedTerms += stats.addedTerms || 0;
+            updatedTerms += stats.updatedTerms || 0;
+            accumulateByNovel(stats);
+            const syncedRec = {
+              fileId: m.fid,
+              name: m.name,
+              folder: m.folder,
+              size: m.size,
+              modifiedTime: m.modifiedTime,
+              novelId: fileNovelId,
+              novelIds: touchedIds,
+              mediaType: m.fileMediaType,
+              payloadKind: m.classification.kind,
+              status: 'synced',
+              updatedAt: Date.now()
+            };
+            manifestBatch.push(syncedRec);
+            manifestById.set(m.fid, syncedRec);
+            syncedCount++;
+          }
+        }
+        currentNovels = await db.listNovels();
+      }
+
+      if (manifestBatch.length > 0) {
+        await db.putSyncManifestBatch(manifestBatch);
+      }
+
+      onProgress({
+        phase: 'downloading',
+        message: `下載 ${processedCount}/${totalPending}…`,
+        current: processedCount,
+        total: totalPending,
+        bookKey: bookHint?.bookKey || null
+      });
+
       const unreturned = batch.filter((f) => !returnedIds.has(String(f.id)));
+      const madeProgress = unreturned.length < batch.length;
       if (unreturned.length > 0) {
-        if (returnedIds.size > 0 && truncationRounds < MAX_TRUNCATION_ROUNDS) {
+        if (madeProgress && truncationRounds < MAX_TRUNCATION_ROUNDS) {
           truncationRounds++;
+          if (!options.maxBatchBytes) {
+            effectiveMaxBytes = Math.max(2 * 1024 * 1024, Math.floor(effectiveMaxBytes * 0.75));
+          }
           const retryBatches = buildSyncBatches(unreturned, {
             maxFiles: options.maxBatchFiles || MAX_BATCH_FILES,
-            maxBytes: options.maxBatchBytes || MAX_BATCH_BYTES
+            maxBytes: effectiveMaxBytes
           });
           queue.unshift(...retryBatches);
         } else {
@@ -2277,6 +2560,7 @@
     classifyCloudPayload,
     bigramSimilarity,
     isOrderedSubsequence,
+    isReverseSubsequenceMatch,
     inferTitleFromFirstBlock,
     findBestNovelMatch,
     resolveTargetNovelForFile,
