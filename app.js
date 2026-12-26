@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.6.3';
+  const APP_VERSION = 'v1.6.4';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -207,6 +207,70 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function stripHtmlTags(str) {
+    return String(str || '')
+      .replace(/<[^>]+>/g, '')
+      .normalize('NFC')
+      .trim();
+  }
+
+  const PURE_OPENING_EP_RE = /^(?:(?:第\s*\d+\s*[卷部季冊篇]|\d+\s*(?:권|부))\s*[-·・:：\s]*)?(?:第\s*\d+\s*[話화회章回篇]|\d+\s*[話화회章回篇]|(?:ep|episode|ch|chapter)\.?\s*\d+)$/i;
+  const TITLE_OPENING_EP_RE = /^(.*?)[\s\-·・:：]+(?:(?:第\s*\d+\s*[卷部季冊篇]|\d+\s*권)\s*[\s\-·・:：]*)?(?:第\s*\d+\s*[話화회章回篇]|\d+\s*[話화회章回篇]|(?:ep|episode|ch|chapter)\.?\s*\d+)$/i;
+
+  function matchesNovelTitlePrefix(prefix, novel) {
+    const pNorm = ReaderDB.normalizeTitle(prefix).replace(/\s+/g, '');
+    if (pNorm.length < 2) return false;
+    const candidates = [];
+    if (novel?.title) candidates.push(novel.title);
+    if (Array.isArray(novel?.aliases)) candidates.push(...novel.aliases);
+    for (const name of candidates) {
+      const nNorm = ReaderDB.normalizeTitle(name).replace(/\s+/g, '');
+      if (nNorm.length < 2) continue;
+      if (pNorm === nNorm) return true;
+      const shorter = pNorm.length <= nNorm.length ? pNorm : nNorm;
+      const longer = pNorm.length <= nNorm.length ? nNorm : pNorm;
+      if (shorter.length >= 2 && longer.includes(shorter)) return true;
+      if (typeof ReaderSync?.isOrderedSubsequence === 'function' && ReaderSync.isOrderedSubsequence(shorter, longer)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isRedundantOpeningTitleBlock(block, novel, chapter) {
+    if (!block || typeof block !== 'object') return false;
+    const bType = block.type || 'paragraph';
+    if (bType !== 'paragraph') return false;
+
+    const zhRaw = stripHtmlTags(block.zh || '');
+    const koRaw = stripHtmlTags(block.ko || '');
+    if (!zhRaw && !koRaw) return false;
+    if (zhRaw.includes('\n') || koRaw.includes('\n')) return false;
+
+    const hasTitleStyle = block.align === 'center' || Boolean(block.bold);
+    const chTitleNorm = ReaderDB.normalizeTitle(chapter?.title || '').replace(/\s+/g, '');
+    const zhNorm = ReaderDB.normalizeTitle(zhRaw).replace(/\s+/g, '');
+    const koNorm = ReaderDB.normalizeTitle(koRaw).replace(/\s+/g, '');
+    const exactChapterTitle = Boolean(chTitleNorm && (zhNorm === chTitleNorm || koNorm === chTitleNorm));
+
+    if (!hasTitleStyle && !exactChapterTitle) return false;
+
+    if ((zhRaw && PURE_OPENING_EP_RE.test(zhRaw)) || (koRaw && PURE_OPENING_EP_RE.test(koRaw))) {
+      return true;
+    }
+
+    if (zhRaw) {
+      const mZh = TITLE_OPENING_EP_RE.exec(zhRaw);
+      if (mZh && matchesNovelTitlePrefix(mZh[1], novel)) return true;
+    }
+    if (koRaw) {
+      const mKo = TITLE_OPENING_EP_RE.exec(koRaw);
+      if (mKo && matchesNovelTitlePrefix(mKo[1], novel)) return true;
+    }
+
+    return false;
   }
 
   function isSafeImageSrc(src) {
@@ -1226,7 +1290,7 @@
         const sizeLabel = book.totalPendingBytes > 0 ? ` · ${formatBytes(book.totalPendingBytes)}` : '';
         metaText = book.isOffloaded ? `已移除本機下載${sizeLabel}` : `尚未下載${sizeLabel}`;
         statusBadgeHtml = '<span class="library-cloud-badge">雲端</span>';
-        const canDownload = pendingCount > 0;
+        const canDownload = pendingCount > 0 || book.cloudFiles.length > 0;
         const canRefreshAndDownload =
           !canDownload &&
           cloudHint > 0 &&
@@ -1289,7 +1353,7 @@
                 (targetNormTitle && ReaderDB.normalizeTitle(b.title) === targetNormTitle))
           ) ||
           null;
-        if (refreshedBook && refreshedBook.pendingFiles.length > 0) {
+        if (refreshedBook && (refreshedBook.pendingFiles.length > 0 || refreshedBook.cloudFiles.length > 0)) {
           await downloadCloudBookAction(refreshedBook);
         } else {
           showToast('刷新後仍未找到對應的雲端章節檔案');
@@ -1308,7 +1372,7 @@
 
       const onCardActivate = async () => {
         if (!isDownloaded) {
-          if (pendingCount > 0) {
+          if (pendingCount > 0 || book.cloudFiles.length > 0) {
             downloadCloudBookAction(book);
           } else if ((book.cloudEpisodeHint || 0) > 0 && cloudSyncSettings.gasUrl && cloudSyncSettings.token) {
             await refreshAndDownloadBook();
@@ -1574,7 +1638,23 @@
       return;
     }
 
-    const visibleBlocks = activeChapter.paragraphs.filter((p) => p && p.type !== 'blank').length;
+    const paras = Array.isArray(activeChapter.paragraphs) ? activeChapter.paragraphs : [];
+    const skipIndices = new Set();
+    const firstNonBlankIdx = paras.findIndex((p) => p && p.type !== 'blank');
+    if (firstNonBlankIdx >= 0 && isRedundantOpeningTitleBlock(paras[firstNonBlankIdx], activeNovel, activeChapter)) {
+      for (let i = 0; i <= firstNonBlankIdx; i++) {
+        skipIndices.add(i);
+      }
+      for (let i = firstNonBlankIdx + 1; i < paras.length; i++) {
+        if (!paras[i] || paras[i].type === 'blank') {
+          skipIndices.add(i);
+        } else {
+          break;
+        }
+      }
+    }
+
+    const visibleBlocks = paras.filter((p, idx) => p && p.type !== 'blank' && !skipIndices.has(idx)).length;
 
     let html = `
       <h1 class="chapter-heading">${escapeHtml(activeChapter.title)}</h1>
@@ -1588,7 +1668,8 @@
       html += `<div class="chapter-summary-box"><strong>本章摘要：</strong>${escapeHtml(activeChapter.summary)}</div>`;
     }
 
-    activeChapter.paragraphs.forEach((p, idx) => {
+    paras.forEach((p, idx) => {
+      if (skipIndices.has(idx)) return;
       const bType = p.type || 'paragraph';
       if (bType === 'blank') {
         html += '<div class="para-block block-blank" aria-hidden="true"></div>';
@@ -2378,6 +2459,7 @@
         gasUrl,
         token,
         files,
+        force: !book.isDownloaded,
         db: ReaderDB,
         bookHint: {
           bookKey: book.bookKey,

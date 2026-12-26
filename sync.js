@@ -363,6 +363,22 @@
     return parts.length ? parts[parts.length - 1] : '';
   }
 
+  const SHARED_CONTAINER_FOLDERS = new Set([
+    'pwa分片json',
+    '條漫',
+    '小說',
+    '其他檔案',
+    '原檔',
+    'webtoon',
+    'webtoons'
+  ]);
+
+  function isSharedContainerFolder(folder) {
+    const leaf = normalizeFolderName(folder);
+    if (!leaf) return false;
+    return SHARED_CONTAINER_FOLDERS.has(ReaderDB.normalizeTitle(leaf).replace(/\s+/g, ''));
+  }
+
   function cleanFolderForTitle(folder) {
     const base = normalizeFolderName(folder);
     if (!base) return '';
@@ -776,8 +792,9 @@
     const novelById = new Map((novels || []).map((n) => [n.id, n]));
     const scopedNovelById = new Map(scopedNovels.map((n) => [n.id, n]));
     const folder = normalizeFolderName(fileMeta?.folder);
-    const folderTitle = cleanFolderForTitle(folder);
-    const folderKey = folder ? `${incomingMediaType}::${folder}` : '';
+    const isSharedFolder = isSharedContainerFolder(folder);
+    const folderTitle = isSharedFolder ? '' : cleanFolderForTitle(folder);
+    const folderKey = folder && !isSharedFolder ? `${incomingMediaType}::${folder}` : '';
 
     const lookupFolderNovelId = (rawFolder) => {
       if (!rawFolder) return null;
@@ -895,8 +912,7 @@
       payload.shortTitle,
       payload.koTitle,
       ...(Array.isArray(payload.aliases) ? payload.aliases : []),
-      folderTitle,
-      folder
+      ...(isSharedFolder ? [] : [folderTitle, folder])
     ]
       .map((s) => String(s || '').normalize('NFC').trim())
       .filter(Boolean);
@@ -924,7 +940,7 @@
         mergeOptions: {
           ...mediaMeta,
           activeNovelId: explicitId,
-          activeNovelTitle: explicitTitle || folderTitle || folder || '未命名條漫',
+          activeNovelTitle: explicitTitle || folderTitle || (isSharedFolder ? '' : folder) || '未命名條漫',
           activeNovelAliases: payloadAliases,
           fileName: fileMeta?.name || ''
         }
@@ -937,7 +953,7 @@
         (payload.shortTitle ? findBestNovelMatch(payload.shortTitle, scopedNovels) : null) ||
         (payload.koTitle ? findBestNovelMatch(payload.koTitle, scopedNovels) : null);
 
-      if (!matched && folder) {
+      if (!matched && folder && !isSharedFolder) {
         const mappedId = lookupFolderNovelId(folder);
         const mappedNovel = mappedId ? scopedNovelById.get(mappedId) : null;
         if (
@@ -987,7 +1003,7 @@
     }
 
     // Step D priority: (mediaType + folder) -> novel.id mapping in sync_manifest
-    if (folder) {
+    if (folder && !isSharedFolder) {
       const mappedId = lookupFolderNovelId(folder);
       if (mappedId && scopedNovelById.has(mappedId)) {
         return {
@@ -1020,7 +1036,7 @@
       }
     }
 
-    if (folder) {
+    if (folder && !isSharedFolder) {
       // Fuzzy match folder name (including unique ordered subsequence) against existing scoped novels
       const matchedByFolder = findBestNovelMatch(folderTitle || folder, scopedNovels);
       if (matchedByFolder) {
@@ -1194,7 +1210,7 @@
       if (!rec || !rec.fileId) continue;
       manifestById.set(String(rec.fileId), rec);
       const normFolder = normalizeFolderName(rec.folder);
-      if (normFolder && rec.novelId && rec.status === 'synced') {
+      if (normFolder && !isSharedContainerFolder(normFolder) && rec.novelId && rec.status === 'synced') {
         if (/_pwa_p\d+\.json$/i.test(String(rec.name || '')) && rec.mediaType !== 'webtoon') {
           continue;
         }
@@ -1400,7 +1416,7 @@
         }
         const fileMediaType =
           classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
-        if (folder && fileNovelId && classification.kind !== 'library') {
+        if (folder && !isSharedContainerFolder(folder) && fileNovelId && classification.kind !== 'library') {
           folderToNovelId.set(`${fileMediaType}::${folder}`, fileNovelId);
         }
 
@@ -1675,7 +1691,7 @@
       cleanParentFolder,
       parentFolder,
       inferTitleFromFileName(rawName)
-    ].filter(Boolean);
+    ].filter((c) => c && !isSharedContainerFolder(c));
     const pseudoNovels = pool.map((tn) => ({
       ...tn,
       aliases: [tn.shortTitle, tn.koTitle, ...(Array.isArray(tn.folders) ? tn.folders.map(normalizeFolderName) : [])].filter(Boolean)
@@ -1710,7 +1726,7 @@
       if (!rec || !rec.fileId) continue;
       manifestById.set(String(rec.fileId), rec);
       const normFolder = normalizeFolderName(rec.folder);
-      if (normFolder && rec.novelId && rec.status === 'synced') {
+      if (normFolder && !isSharedContainerFolder(normFolder) && rec.novelId && rec.status === 'synced') {
         if (/_pwa_p\d+\.json$/i.test(String(rec.name || '')) && rec.mediaType !== 'webtoon') continue;
         const m = rec.mediaType === 'webtoon' ? 'webtoon' : 'novel';
         folderToLocalId.set(`${m}::${normFolder}`, rec.novelId);
@@ -1834,7 +1850,8 @@
       const fid = String(file.id);
       const mediaType = isWebtoonFileMeta(file) ? 'webtoon' : 'novel';
       const existingRec = manifestById.get(fid);
-      if (existingRec && existingRec.status === 'ignored') continue;
+      const isWebtoonChunk = isWebtoonFileMeta(file) && /_pwa_p\d+\.json$/i.test(String(file.name || '').normalize('NFC'));
+      if (existingRec && existingRec.status === 'ignored' && !isWebtoonChunk) continue;
 
       let book = null;
       if (existingRec && existingRec.novelId && localById.has(existingRec.novelId)) {
@@ -1853,7 +1870,7 @@
 
       if (!book) {
         const leafFolder = normalizeFolderName(file.folder);
-        const mappedLocalId = leafFolder ? folderToLocalId.get(`${mediaType}::${leafFolder}`) : null;
+        const mappedLocalId = leafFolder && !isSharedContainerFolder(leafFolder) ? folderToLocalId.get(`${mediaType}::${leafFolder}`) : null;
         if (mappedLocalId && localById.has(mappedLocalId)) {
           book = ensureLocalBook(localById.get(mappedLocalId));
         }
@@ -1861,7 +1878,7 @@
 
       if (!book) {
         const scopedNovels = localNovels.filter((n) => (n.mediaType === 'webtoon' ? 'webtoon' : 'novel') === mediaType);
-        const cleanTitle = cleanFolderForTitle(file.folder) || inferTitleFromFileName(file.name);
+        const cleanTitle = (isSharedContainerFolder(file.folder) ? '' : cleanFolderForTitle(file.folder)) || inferTitleFromFileName(file.name);
         if (cleanTitle) {
           const matchedLocal = findBestNovelMatch(cleanTitle, scopedNovels);
           if (matchedLocal && localById.has(matchedLocal.id)) {
@@ -1871,9 +1888,10 @@
       }
 
       if (!book) {
-        const cleanTitle = cleanFolderForTitle(file.folder) || inferTitleFromFileName(file.name) || '雲端作品';
         const leafFolder = normalizeFolderName(file.folder);
-        const normKey = ReaderDB.normalizeTitle(leafFolder || cleanTitle) || fid;
+        const isShared = isSharedContainerFolder(leafFolder);
+        const cleanTitle = (isShared ? '' : cleanFolderForTitle(file.folder)) || inferTitleFromFileName(file.name) || '雲端作品';
+        const normKey = ReaderDB.normalizeTitle((isShared ? '' : leafFolder) || cleanTitle) || fid;
         const key = `cloud::${mediaType}::${normKey}`;
         if (!bookMap.has(key)) {
           bookMap.set(key, {
@@ -1883,7 +1901,7 @@
             isDownloaded: false,
             isOffloaded: false,
             title: cleanTitle,
-            aliases: leafFolder && leafFolder !== cleanTitle ? [leafFolder] : [],
+            aliases: !isShared && leafFolder && leafFolder !== cleanTitle ? [leafFolder] : [],
             mediaType,
             cover: '',
             localItem: null,
@@ -1908,7 +1926,9 @@
     // 3. Compute pending files & hints per book
     for (const book of bookMap.values()) {
       if (book.cloudFiles.length > 0) {
-        book.pendingFiles = diffManifest(book.cloudFiles, localManifest);
+        book.pendingFiles = book.isDownloaded
+          ? diffManifest(book.cloudFiles, localManifest)
+          : [...book.cloudFiles];
         book.totalPendingBytes = book.pendingFiles.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
         const hintFromFiles = countDistinctEpisodeHint(book.cloudFiles);
         if (!book.cloudEpisodeHint || hintFromFiles > book.cloudEpisodeHint) {
@@ -2134,7 +2154,7 @@
         }
         const fileMediaType =
           classification.mediaType === 'webtoon' || payload?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
-        if (folder && fileNovelId && classification.kind !== 'library') {
+        if (folder && !isSharedContainerFolder(folder) && fileNovelId && classification.kind !== 'library') {
           folderToNovelId.set(`${fileMediaType}::${folder}`, fileNovelId);
         }
 
@@ -2247,6 +2267,7 @@
     loadConfig,
     saveConfig,
     normalizeFolderName,
+    isSharedContainerFolder,
     cleanFolderForTitle,
     isRemoteNewer,
     diffManifest,
