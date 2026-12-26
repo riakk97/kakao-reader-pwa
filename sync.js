@@ -1790,7 +1790,7 @@
           title: item.novel.title || tn?.title || '未命名作品',
           aliases: Array.isArray(item.novel.aliases) ? item.novel.aliases : [],
           mediaType,
-          cover: item.cover || tn?.cover || '',
+          cover: tn?.cover || item.cover || '',
           localItem: item,
           trackerNovel: tn,
           cloudFiles: [],
@@ -2121,8 +2121,9 @@
               ? 'webtoon'
               : 'novel';
           mergeOptions.mediaType = fileMediaType;
-          if (bookHint.cover && !mergeOptions.cover) {
+          if (bookHint.cover) {
             mergeOptions.cover = bookHint.cover;
+            mergeOptions.preferCover = true;
           }
           if (primaryNovelId && currentNovels.some((n) => n.id === primaryNovelId)) {
             mergeOptions.activeNovelId = primaryNovelId;

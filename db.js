@@ -407,12 +407,15 @@
       payload.format === 'kkp-webtoon-chapter-v1' || payload.mediaType === 'webtoon' || options.mediaType === 'webtoon'
         ? 'webtoon'
         : 'novel';
-    const defaultCover = (typeof payload.cover === 'string' && payload.cover.trim()) || (typeof options.cover === 'string' && options.cover.trim()) || '';
+    const optCover = typeof options.cover === 'string' ? options.cover.trim() : '';
+    const payloadCover = typeof payload.cover === 'string' ? payload.cover.trim() : '';
+    const preferCover = Boolean(options.preferCover && optCover);
+    const defaultCover = preferCover ? optCover : (payloadCover || optCover);
 
     const buildTargetNovel = (extraTitle, extra = {}) => {
       const title = String(extraTitle || options.activeNovelTitle || '已匯入小說').normalize('NFC').trim();
       const mediaType = extra.mediaType === 'webtoon' ? 'webtoon' : defaultMediaType;
-      const cover = (typeof extra.cover === 'string' && extra.cover.trim()) || defaultCover;
+      const cover = preferCover ? optCover : ((typeof extra.cover === 'string' && extra.cover.trim()) || defaultCover);
       const aliases = collectAliases(
         [options.activeNovelAliases, extra.aliases, payload.aliases, payload.shortTitle, payload.koTitle],
         title
@@ -422,6 +425,7 @@
         title,
         mediaType,
         ...(cover ? { cover } : {}),
+        ...(preferCover || extra.preferCover ? { preferCover: true } : {}),
         style: typeof extra.style === 'string' ? extra.style : '',
         summary: typeof extra.summary === 'string' ? extra.summary : '',
         ...(aliases.length ? { aliases } : {}),
@@ -437,7 +441,7 @@
         buildTargetNovel(payload.novelTitle || options.activeNovelTitle || '未命名條漫', {
           id: payload.novelId || options.activeNovelId || undefined,
           mediaType: 'webtoon',
-          cover: payload.cover || '',
+          cover: preferCover ? optCover : payloadCover,
           aliases: [payload.koTitle, ...(Array.isArray(payload.aliases) ? payload.aliases : [])],
           chapters: [ch],
           glossary: []
@@ -674,7 +678,10 @@
           ],
           nextTitle
         );
-        const resolvedCover = incomingCover || (typeof targetNovel.cover === 'string' ? targetNovel.cover.trim() : '');
+        const existingCover = typeof targetNovel.cover === 'string' ? targetNovel.cover.trim() : '';
+        const resolvedCover = rawNovel.preferCover
+          ? (incomingCover || existingCover)
+          : (existingCover || incomingCover);
         const mergedNovel = {
           ...targetNovel,
           title: nextTitle,
