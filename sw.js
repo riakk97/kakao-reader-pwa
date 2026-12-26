@@ -1,5 +1,6 @@
-const CACHE_NAME = 'kkp-reader-shell-v1.6.5';
+const CACHE_NAME = 'kkp-reader-shell-v1.6.5-covers';
 const FONT_CACHE_NAME = 'kkp-reader-fonts-v1';
+const COVER_CACHE_NAME = 'kkp-reader-covers-v1';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -8,6 +9,7 @@ const PRECACHE_URLS = [
   './sync.js',
   './app.js',
   './manifest.json',
+  './covers/covers_manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
@@ -36,7 +38,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME && key !== FONT_CACHE_NAME)
+          .filter((key) => key !== CACHE_NAME && key !== FONT_CACHE_NAME && key !== COVER_CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     ).then(() => self.clients.claim())
@@ -74,6 +76,28 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
+
+  if (/\/covers\/[^/]+\.(?:jpg|jpeg|png|webp)$/i.test(url.pathname)) {
+    event.respondWith(
+      caches.open(COVER_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request, { ignoreSearch: true });
+        const networkPromise = fetch(request)
+          .then((res) => {
+            if (res && res.ok && res.type === 'basic') {
+              cache.put(request, res.clone());
+            }
+            return res;
+          })
+          .catch(() => null);
+        if (cached) {
+          event.waitUntil(networkPromise);
+          return cached;
+        }
+        return (await networkPromise) || Response.error();
+      })
+    );
+    return;
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(

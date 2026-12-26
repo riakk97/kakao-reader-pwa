@@ -33,6 +33,8 @@
   let libraryOverview = [];
   let localManifestCache = [];
   let cloudCatalog = { scannedAt: 0, files: [] };
+  let officialCoversList = [];
+  let officialCoversById = new Map();
   let downloadingBookKeys = new Set();
   let downloadingProgress = new Map();
   let libraryFilter = 'all';
@@ -928,6 +930,102 @@
     return hash % 6;
   }
 
+  async function loadOfficialCovers() {
+    try {
+      const res = await fetch('./covers/covers_manifest.json', { cache: 'no-cache' });
+      if (!res || !res.ok) return;
+      const data = await res.json();
+      const list = Array.isArray(data?.covers) ? data.covers : [];
+      const nextList = [];
+      const nextById = new Map();
+      for (const entry of list) {
+        if (!entry || !entry.id || !entry.file) continue;
+        const cleanFile = String(entry.file).replace(/^\/+/, '');
+        const item = {
+          id: String(entry.id).trim(),
+          title: String(entry.title || '').normalize('NFC').trim(),
+          koTitle: String(entry.koTitle || '').normalize('NFC').trim(),
+          mediaType: entry.mediaType === 'webtoon' ? 'webtoon' : 'novel',
+          src: `./covers/${cleanFile}`
+        };
+        nextList.push(item);
+        nextById.set(item.id, item);
+      }
+      officialCoversList = nextList;
+      officialCoversById = nextById;
+    } catch {
+      // Offline or manifest unavailable: fall back to tracker/local cover
+    }
+  }
+
+  function resolveOfficialCover(target) {
+    if (!target || typeof target !== 'object' || !officialCoversList.length) return '';
+    const idCandidates = [
+      target.trackerNovel?.id,
+      target.novelId,
+      target.id,
+      target.novel?.id
+    ];
+    for (const rawId of idCandidates) {
+      const id = String(rawId || '').trim();
+      if (id && officialCoversById.has(id)) {
+        return officialCoversById.get(id).src;
+      }
+    }
+
+    const mediaType =
+      target.mediaType === 'webtoon' || target.novel?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+    const pool = officialCoversList.filter((c) => c.mediaType === mediaType);
+    if (!pool.length) return '';
+
+    const stripWtSuffix = (s) =>
+      String(s || '')
+        .normalize('NFC')
+        .replace(/(?:[（(]\s*條漫\s*[)）]|\s+條漫)\s*$/, '')
+        .trim();
+
+    const targetNames = Array.from(
+      new Set(
+        [
+          target.title,
+          target.koTitle,
+          target.shortTitle,
+          target.novel?.title,
+          ...(Array.isArray(target.aliases) ? target.aliases : []),
+          ...(Array.isArray(target.novel?.aliases) ? target.novel.aliases : [])
+        ]
+          .map((s) => ReaderDB.normalizeTitle(stripWtSuffix(s)).replace(/\s+/g, ''))
+          .filter((s) => s.length >= 2)
+      )
+    );
+    if (!targetNames.length) return '';
+
+    const entryNames = (entry) =>
+      [entry.title, entry.koTitle]
+        .map((s) => ReaderDB.normalizeTitle(stripWtSuffix(s)).replace(/\s+/g, ''))
+        .filter((s) => s.length >= 2);
+
+    for (const entry of pool) {
+      const eNames = entryNames(entry);
+      if (eNames.some((en) => targetNames.includes(en))) return entry.src;
+    }
+    for (const entry of pool) {
+      const eNames = entryNames(entry);
+      const matched = eNames.some((en) =>
+        targetNames.some((tn) => {
+          const shorter = en.length <= tn.length ? en : tn;
+          const longer = en.length <= tn.length ? tn : en;
+          return (
+            (shorter.length >= 2 && longer.includes(shorter)) ||
+            (typeof ReaderSync?.isOrderedSubsequence === 'function' && ReaderSync.isOrderedSubsequence(shorter, longer))
+          );
+        })
+      );
+      if (matched) return entry.src;
+    }
+    return '';
+  }
+
   function buildCoverMarkup(item, overrideCover = '') {
     const isWebtoon = item.mediaType === 'webtoon';
     const candidate = overrideCover && isSafeImageSrc(overrideCover) ? overrideCover : item.cover;
@@ -1134,9 +1232,10 @@
         if (relTime) metaParts.push(relTime);
 
         el.libraryContinueWrap.classList.remove('hidden');
+        const continueCover = resolveOfficialCover(continueBook) || continueBook.cover || '';
         el.libraryContinueWrap.innerHTML = `
           <div class="card library-continue-card" data-open-novel="${escapeHtml(continueItem.novel.id)}" role="button" tabindex="0">
-            <div class="library-continue-thumb">${buildCoverMarkup(continueItem, continueBook.cover || '')}</div>
+            <div class="library-continue-thumb">${buildCoverMarkup(continueItem, continueCover)}</div>
             <div class="library-continue-info">
               <div class="library-continue-eyebrow">
                 <span>繼續閱讀</span>
@@ -1252,9 +1351,10 @@
           ? `<span class="library-waitfree-badge ${wf.isReady ? 'is-ready' : ''} ${wf.shortBadgeText ? '' : 'hidden'}" data-wf-role="badge" data-wf-novel-id="${escapeHtml(matchedTracker.id)}">${escapeHtml(wf.shortBadgeText || '')}</span>`
           : '';
 
+      const resolvedBookCover = resolveOfficialCover(book) || book.cover || '';
       const coverItem = book.localItem || {
         mediaType: book.mediaType,
-        cover: book.cover,
+        cover: resolvedBookCover,
         novel: { id: book.novelId || book.bookKey, title: book.title, aliases: book.aliases }
       };
 
@@ -1325,7 +1425,7 @@
           <span class="library-count-badge">${escapeHtml(countLabel)}</span>
           ${wfBadgeHtml}
           ${statusBadgeHtml}
-          ${buildCoverMarkup(coverItem, book.cover || '')}
+          ${buildCoverMarkup(coverItem, resolvedBookCover)}
         </div>
         <div class="library-card-body">
           <div class="library-card-title">${escapeHtml(book.title)}</div>
@@ -2212,9 +2312,10 @@
       }
 
       const matchingLibItem = (libraryOverview || []).find((item) => findMatchingTrackerNovel(item, [n]) && item.chapterCount > 0) || null;
+      const trackerCover = resolveOfficialCover(n) || n.cover || '';
       const coverThumbHtml =
-        n.cover && isSafeImageSrc(n.cover)
-          ? `<img class="tracker-card-cover" src="${escapeHtml(n.cover)}" alt="${escapeHtml(n.title || '')}" loading="lazy" decoding="async" />`
+        trackerCover && isSafeImageSrc(trackerCover)
+          ? `<img class="tracker-card-cover" src="${escapeHtml(trackerCover)}" alt="${escapeHtml(n.title || '')}" loading="lazy" decoding="async" />`
           : '';
 
       card.innerHTML = `
@@ -2467,7 +2568,7 @@
           title: book.title,
           aliases: book.aliases,
           mediaType: book.mediaType,
-          cover: book.cover
+          cover: resolveOfficialCover(book) || book.cover || ''
         },
         onProgress: (prog) => {
           const msg = prog?.message || '下載中…';
@@ -3741,10 +3842,11 @@
     applySettingsToUI();
     bindEvents();
 
-    // Hydrate tracker status (migrating legacy localStorage) & cloud catalog from IndexedDB
+    // Hydrate tracker status (migrating legacy localStorage), cloud catalog & official high-res covers
     const [, loadedCatalog] = await Promise.all([
       ReaderSync.hydrateTrackerStatus(ReaderDB),
-      ReaderSync.loadCloudCatalog(ReaderDB)
+      ReaderSync.loadCloudCatalog(ReaderDB),
+      loadOfficialCovers()
     ]);
     cloudCatalog = loadedCatalog || { scannedAt: 0, files: [] };
 
