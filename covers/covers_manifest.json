@@ -1,5 +1,5 @@
 {
-  "count": 10,
+  "count": 11,
   "covers": [
     {
       "id": "gwaedam_work",
@@ -130,6 +130,19 @@
       "kakaoUrl": "https://page.kakao.com/content/57854767",
       "coverKid": "ik6AD/dJMcajx0ZAQ/j0WnOIyKV3yhrZ2pdZsirK",
       "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=ik6AD/dJMcajx0ZAQ/j0WnOIyKV3yhrZ2pdZsirK&filename=o1"
+    },
+    {
+      "id": "webtoon_black_haze",
+      "title": "黑色迷霧（條漫）",
+      "koTitle": "블랙 헤이즈",
+      "mediaType": "webtoon",
+      "file": "webtoon_black_haze.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 216.3,
+      "kakaoUrl": "https://page.kakao.com/content/65986358",
+      "coverKid": "Kysbz/dJMcabGBJeT/3cD1KWA3T0tDy3EaW8xkU0",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=Kysbz/dJMcabGBJeT/3cD1KWA3T0tDy3EaW8xkU0&filename=o1"
     }
   ]
 }
