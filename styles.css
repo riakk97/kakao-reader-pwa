@@ -1873,15 +1873,7 @@ textarea {
     padding: var(--reader-pad-y, 24px) var(--reader-pad-x, 18px);
   }
 
-  body.immersive-active #tab-reader.paged-mode .reader-viewport {
-    padding-top: calc(var(--safe-top) + var(--reader-pad-y, 24px));
-  }
-
   #tab-reader.paged-mode .reader-page-status {
-    margin-bottom: calc(59px + var(--safe-bottom));
-  }
-
-  body.immersive-active #tab-reader.paged-mode .reader-page-status {
     margin-bottom: 0;
     padding-bottom: var(--safe-bottom);
     height: calc(30px + var(--safe-bottom));
@@ -2516,8 +2508,10 @@ body[data-theme="dark"] .tracker-waitfree-chip {
   object-fit: contain;
 }
 
-body.immersive-active #tab-reader.paged-mode .chapter-img {
-  max-height: calc(100dvh - 110px);
+@media (max-width: 768px) {
+  #tab-reader.paged-mode .chapter-img {
+    max-height: calc(100dvh - 110px);
+  }
 }
 
 .lightbox-backdrop {
@@ -3193,8 +3187,10 @@ body[data-theme="sepia"] .webtoon-canvas {
   display: flex;
 }
 
-#tab-reader.paged-mode .reader-page-scrubber:not(.hidden) + .reader-page-status {
-  display: none;
+@media (min-width: 769px) {
+  #tab-reader.paged-mode .reader-page-scrubber:not(.hidden) + .reader-page-status {
+    display: none;
+  }
 }
 
 .scrubber-label,
@@ -3237,17 +3233,6 @@ body[data-theme="sepia"] .webtoon-canvas {
     transform: translateY(120%);
     opacity: 0;
     pointer-events: none;
-  }
-
-  body:not(.immersive-active) #tab-reader.paged-mode .reader-page-scrubber:not(.hidden) + .reader-page-status {
-    display: block;
-    height: 0;
-    min-height: 0;
-    padding: 0;
-    border-top: none;
-    overflow: hidden;
-    font-size: 0;
-    margin-bottom: calc(95px + var(--safe-bottom));
   }
 }
 

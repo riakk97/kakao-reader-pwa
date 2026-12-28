@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.6.8';
+  const APP_VERSION = 'v1.6.9';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -635,15 +635,12 @@
     }
   }
 
-  function setImmersive(flag, { skipRecalc = false } = {}) {
+  function setImmersive(flag) {
     if (!isMobileViewport()) return;
     immersiveMode = flag;
     document.body.classList.toggle('immersive-active', immersiveMode);
     el.topbar.classList.toggle('immersive-hidden', immersiveMode);
     el.mobBottomBar.classList.toggle('immersive-hidden', immersiveMode);
-    if (!skipRecalc && isPagedMode()) {
-      requestAnimationFrame(() => recalcPagination({ preserveRatio: true, animate: false }));
-    }
   }
 
   let pendingBackTarget = null;
