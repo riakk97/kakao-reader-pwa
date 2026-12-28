@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.6.7';
+  const APP_VERSION = 'v1.6.8';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -60,7 +60,6 @@
     btnSidebarGoLibrary: document.getElementById('btn-sidebar-go-library'),
     sidebarCurrentBookTitle: document.getElementById('sidebar-current-book-title'),
     sidebarCurrentBookBadge: document.getElementById('sidebar-current-book-badge'),
-    libraryStatsText: document.getElementById('library-stats-text'),
     librarySearch: document.getElementById('library-search'),
     librarySort: document.getElementById('library-sort'),
     libraryFilters: document.getElementById('library-filters'),
@@ -152,7 +151,6 @@
     inputImportProgress: document.getElementById('input-import-progress'),
     btnSyncTracker: document.getElementById('btn-sync-tracker'),
     trackerMetaText: document.getElementById('tracker-meta-text'),
-    trackerSummary: document.getElementById('tracker-summary'),
     trackerFilters: document.getElementById('tracker-filters'),
     trackerNovelList: document.getElementById('tracker-novel-list'),
     imageLightbox: document.getElementById('image-lightbox'),
@@ -399,12 +397,6 @@
     el.btnThemeDark?.classList.toggle('active', themePref === 'dark');
 
     el.btnThemeToggle.innerHTML = effectiveTheme === 'dark' ? iconSvg('sun') : iconSvg('moon');
-    const themeLabel =
-      effectiveTheme === 'sepia' ? '暖紙 → 深色' : effectiveTheme === 'dark' ? '深色 → 淺白' : '淺白 → 暖紙';
-    const sheetThemeBtn = document.getElementById('sheet-theme-toggle');
-    if (sheetThemeBtn) {
-      sheetThemeBtn.innerHTML = `${iconSvg(effectiveTheme === 'dark' ? 'sun' : 'moon', 'ui-ico-sm')}<span>${themeLabel}</span>`;
-    }
     const rootStyle = document.documentElement.style;
     const fontKey = uiSettings.fontFamily === 'serif' ? 'serif' : 'sans';
     rootStyle.setProperty('--reader-font-family', fontKey === 'serif' ? 'var(--font-serif)' : 'var(--font-sans)');
@@ -527,7 +519,9 @@
       el.readerPageRange.min = '1';
       el.readerPageRange.max = String(tot);
       el.readerPageRange.value = String(cur);
-      if (el.readerScrubberLabel) el.readerScrubberLabel.textContent = `${cur} / ${tot}`;
+      if (el.readerScrubberLabel) {
+        el.readerScrubberLabel.textContent = chIdx >= 0 ? `${chIdx + 1}/${chaptersMeta.length}話 · ${cur}/${tot}頁` : `${cur}/${tot}頁`;
+      }
       if (el.readerScrubberPct) {
         const pct = tot > 1 ? Math.round(((cur - 1) / (tot - 1)) * 100) : 100;
         el.readerScrubberPct.textContent = `${pct}%`;
@@ -908,7 +902,8 @@
     renderAll();
     switchTab('reader', {
       preserveImmersive: options.preserveImmersive !== false,
-      skipPaginationRecalc: true
+      skipPaginationRecalc: true,
+      immersive: options.immersive ?? null
     });
     if (isMobileViewport()) closeDrawer();
     if (activeChapter) restoreScrollForChapter(activeChapter.key, options);
@@ -1103,9 +1098,9 @@
         const txtEl = node.querySelector('[data-wf-role="text"]');
         if (txtEl) {
           txtEl.innerHTML = wf.isReady
-            ? '🎁 <strong>可免費閱讀</strong>'
+            ? '<span class="status-dot is-ok"></span><strong>可免費閱讀</strong>'
             : wf.hasTimer
-              ? `⏳ <strong>${escapeHtml(wf.countdownText)}</strong>${wf.nextFreeTimeLabel ? `（預計 ${escapeHtml(wf.nextFreeTimeLabel)}）` : ''}`
+              ? `<span class="status-dot is-muted"></span><strong>${escapeHtml(wf.countdownText)}</strong>${wf.nextFreeTimeLabel ? `（預計 ${escapeHtml(wf.nextFreeTimeLabel)}）` : ''}`
               : `等待免費（${escapeHtml(wf.periodLabel)}）· 點右側開始倒數`;
         }
       }
@@ -1151,8 +1146,18 @@
     );
   }
 
+  function buildLibrarySummaryText(allBooks) {
+    const books = Array.isArray(allBooks) ? allBooks : getUnifiedBooks();
+    if (!books.length) return '尚無作品・下拉刷新書架或匯入 JSON';
+    const downloadedCount = books.filter((b) => b.isDownloaded).length;
+    const cloudOnlyCount = books.filter((b) => !b.isDownloaded && (b.pendingFiles.length > 0 || b.cloudFiles.length > 0 || b.isOffloaded)).length;
+    const parts = [`已下載 ${downloadedCount} 部`];
+    if (cloudOnlyCount) parts.push(`雲端未載 ${cloudOnlyCount} 部`);
+    return parts.join('・');
+  }
+
   function renderLibraryTab() {
-    if (!el.libraryGrid || !el.libraryFilters || !el.libraryStatsText) return;
+    if (!el.libraryGrid || !el.libraryFilters) return;
 
     const allBooks = getUnifiedBooks();
     const downloadedCount = allBooks.filter((b) => b.isDownloaded).length;
@@ -1164,12 +1169,8 @@
       el.btnLibraryMerge.classList.toggle('hidden', downloadedCount < 2);
     }
 
-    if (!allBooks.length) {
-      el.libraryStatsText.textContent = '尚無作品・點右上角「刷新書架」或匯入 JSON';
-    } else {
-      const parts = [`已下載 ${downloadedCount} 部`];
-      if (cloudOnlyCount) parts.push(`雲端未載 ${cloudOnlyCount} 部`);
-      el.libraryStatsText.textContent = parts.join('・');
+    if (currentTab === 'library' && el.activeChapterSubtitle) {
+      el.activeChapterSubtitle.textContent = buildLibrarySummaryText(allBooks);
     }
 
     const filterDefs = [
@@ -1421,7 +1422,6 @@
 
       card.innerHTML = `
         <div class="library-cover">
-          <span class="library-type-badge ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
           <span class="library-count-badge">${escapeHtml(countLabel)}</span>
           ${wfBadgeHtml}
           ${statusBadgeHtml}
@@ -1563,7 +1563,7 @@
           `;
           li.addEventListener('click', (e) => {
             if (e.target.closest('.item-del-btn')) return;
-            openChapterByKey(ch.key);
+            openChapterByKey(ch.key, { immersive: true });
           });
           li.querySelector('.item-del-btn').addEventListener('click', async (e) => {
             e.stopPropagation();
@@ -1600,7 +1600,7 @@
           await saveCurrentScrollNow();
           activeChapter = await ReaderDB.getChapter(bm.chapterKey);
           renderAll();
-          switchTab('reader');
+          switchTab('reader', { immersive: true, skipPaginationRecalc: true });
           if (isMobileViewport()) closeDrawer();
           requestAnimationFrame(() => {
             const paraEl = el.readerContent.querySelector(`.para-block[data-idx="${bm.paragraphIdx}"]`);
@@ -1644,7 +1644,7 @@
       if (currentTab === 'tracker') {
         el.activeChapterSubtitle.textContent = '追更進度與等待免費倒數';
       } else {
-        el.activeChapterSubtitle.textContent = novels.length ? `書庫共 ${novels.length} 部作品` : '書庫目前是空的';
+        el.activeChapterSubtitle.textContent = buildLibrarySummaryText();
       }
       return;
     }
@@ -1703,11 +1703,6 @@
 
       let wHtml = `
         <header class="webtoon-header">
-          <div class="webtoon-header-meta">
-            <span class="media-pill is-webtoon">條漫</span>
-            <span>${escapeHtml(activeNovel.title)}</span>
-            ${stripBlocks.length ? `<span>· ${stripBlocks.length} 條</span>` : ''}
-          </div>
           <h1 class="webtoon-header-title">${escapeHtml(activeChapter.title)}</h1>
         </header>
       `;
@@ -1758,10 +1753,6 @@
 
     let html = `
       <h1 class="chapter-heading">${escapeHtml(activeChapter.title)}</h1>
-      <div class="chapter-meta-bar">
-        <span>${escapeHtml(activeNovel.title)}・共 ${visibleBlocks} 段${dateStr ? `・${dateStr}` : ''}</span>
-        <span>${sourceLink}</span>
-      </div>
     `;
 
     if (activeChapter.summary) {
@@ -2057,12 +2048,10 @@
   }
 
   function renderTrackerTab() {
-    if (!el.trackerNovelList || !el.trackerMetaText || !el.trackerSummary) return;
+    if (!el.trackerNovelList || !el.trackerMetaText) return;
 
     const data = ReaderSync.loadTrackerStatus();
     if (!data || !Array.isArray(data.novels)) {
-      el.trackerSummary.classList.add('hidden');
-      el.trackerSummary.innerHTML = '';
       if (el.trackerFilters) {
         el.trackerFilters.classList.add('hidden');
         el.trackerFilters.innerHTML = '';
@@ -2083,51 +2072,53 @@
     const wfOverrides = ReaderSync.loadWaitfreeOverrides();
     const freeReadyCount = allNovels.filter((n) => ReaderSync.resolveWaitfreeState(n, wfOverrides).isReady).length;
     const hasAnyWaitfree = allNovels.some((n) => ReaderSync.resolveWaitfreeState(n, wfOverrides).supported);
+    const updateWorkCount = allNovels.filter((n) => n.hasUpdate).length;
+    const missingWorkCount = allNovels.filter((n) => (n.missingCount || 0) > 0).length;
+    const untransWorkCount = allNovels.filter((n) => (n.untranslatedCount || 0) > 0).length;
     const modeNote = data.webChecked ? '已核對線上最新' : '離線掃描模式';
     const cdpNote = data.cdpChecked ? '・已含個人等待免費倒數' : '';
     el.trackerMetaText.textContent = `最後掃描：${data.generatedAtLabel || '未知'}（${modeNote}${cdpNote}）`;
 
-    el.trackerSummary.classList.remove('hidden');
-    el.trackerSummary.innerHTML = `
-      <div class="tracker-stat-card">
-        <div class="tracker-stat-lbl">追蹤作品數</div>
-        <div class="tracker-stat-val">${Number(s.novelCount || allNovels.length)}</div>
-      </div>
-      ${
-        hasAnyWaitfree
-          ? `<div class="tracker-stat-card">
-              <div class="tracker-stat-lbl">可免費領取</div>
-              <div class="tracker-stat-val ${freeReadyCount ? 'is-ok' : ''}">${freeReadyCount}</div>
-            </div>`
-          : ''
-      }
-      <div class="tracker-stat-card">
-        <div class="tracker-stat-lbl">待補抓缺話</div>
-        <div class="tracker-stat-val ${s.totalMissing ? 'is-danger' : ''}">${Number(s.totalMissing || 0)}</div>
-      </div>
-      <div class="tracker-stat-card">
-        <div class="tracker-stat-lbl">待翻譯 PDF</div>
-        <div class="tracker-stat-val ${s.totalUntranslated ? 'is-warn' : ''}">${Number(s.totalUntranslated || 0)}</div>
-      </div>
-      <div class="tracker-stat-card">
-        <div class="tracker-stat-lbl">線上新更新</div>
-        <div class="tracker-stat-val ${s.totalNewEpisodes ? 'is-primary' : ''}">${s.totalNewEpisodes ? '+' + Number(s.totalNewEpisodes) : '0'}</div>
-      </div>
-    `;
-
     if (el.trackerFilters) {
       el.trackerFilters.classList.remove('hidden');
       const filterDefs = [
-        { id: 'all', label: '全部', count: allNovels.length },
-        ...(hasAnyWaitfree ? [{ id: 'free', label: '可免費領取', count: freeReadyCount }] : []),
-        { id: 'update', label: '有新話', count: allNovels.filter((n) => n.hasUpdate).length },
-        { id: 'missing', label: '有缺話', count: allNovels.filter((n) => (n.missingCount || 0) > 0).length },
-        { id: 'untranslated', label: '待翻譯', count: allNovels.filter((n) => (n.untranslatedCount || 0) > 0).length }
+        { id: 'all', label: '全部', count: allNovels.length, tone: '', dot: '' },
+        ...(hasAnyWaitfree
+          ? [{
+              id: 'free',
+              label: '可免費',
+              count: freeReadyCount,
+              tone: freeReadyCount > 0 ? 'is-ok' : '',
+              dot: freeReadyCount > 0 ? 'is-ok' : ''
+            }]
+          : []),
+        {
+          id: 'update',
+          label: '有新話',
+          count: s.totalNewEpisodes ? `+${Number(s.totalNewEpisodes)}` : updateWorkCount,
+          tone: updateWorkCount > 0 ? 'is-primary' : '',
+          dot: updateWorkCount > 0 ? 'is-primary' : ''
+        },
+        {
+          id: 'missing',
+          label: '有缺話',
+          count: s.totalMissing ? Number(s.totalMissing) : missingWorkCount,
+          tone: missingWorkCount > 0 ? 'is-danger' : '',
+          dot: missingWorkCount > 0 ? 'is-danger' : ''
+        },
+        {
+          id: 'untranslated',
+          label: '待翻譯',
+          count: s.totalUntranslated ? Number(s.totalUntranslated) : untransWorkCount,
+          tone: untransWorkCount > 0 ? 'is-warn' : '',
+          dot: untransWorkCount > 0 ? 'is-warn' : ''
+        }
       ];
       el.trackerFilters.innerHTML = filterDefs
         .map(
           (f) => `
-          <button class="tracker-filter-btn ${trackerFilter === f.id ? 'active' : ''}" type="button" data-tracker-filter="${f.id}">
+          <button class="tracker-filter-btn ${trackerFilter === f.id ? 'active' : ''} ${f.tone}" type="button" data-tracker-filter="${f.id}">
+            ${f.dot ? `<span class="status-dot ${f.dot}"></span>` : ''}
             <span>${f.label}</span>
             <span class="tracker-filter-count">${f.count}</span>
           </button>
@@ -2292,9 +2283,9 @@
         else if (wf.isCached) chips.push('<span class="tracker-waitfree-chip">快取</span>');
 
         const mainTxt = wf.isReady
-          ? '🎁 <strong>可免費閱讀</strong>'
+          ? '<span class="status-dot is-ok"></span><strong>可免費閱讀</strong>'
           : wf.hasTimer
-            ? `⏳ <strong>${escapeHtml(wf.countdownText)}</strong>${wf.nextFreeTimeLabel ? `（預計 ${escapeHtml(wf.nextFreeTimeLabel)}）` : ''}`
+            ? `<span class="status-dot is-muted"></span><strong>${escapeHtml(wf.countdownText)}</strong>${wf.nextFreeTimeLabel ? `（預計 ${escapeHtml(wf.nextFreeTimeLabel)}）` : ''}`
             : `等待免費（${escapeHtml(wf.periodLabel)}）· 點右側開始倒數`;
 
         waitfreeBarHtml = `
@@ -2327,7 +2318,6 @@
               ${subParts.length ? `<div class="tracker-card-sub">${subParts.join(' · ')}</div>` : ''}
             </div>
           </div>
-          <div class="tracker-badges">${badgesHtml}</div>
         </div>
 
         ${waitfreeBarHtml}
@@ -3085,7 +3075,6 @@
       await persistUiSettings();
     };
     el.btnThemeToggle.addEventListener('click', cycleTheme);
-    document.getElementById('sheet-theme-toggle').addEventListener('click', cycleTheme);
     el.btnThemeAuto?.addEventListener('click', () => setThemePref('auto'));
     el.btnThemeLight?.addEventListener('click', () => setThemePref('light'));
     el.btnThemeSepia?.addEventListener('click', () => setThemePref('sepia'));
@@ -3181,8 +3170,6 @@
 
     // Import triggers (Library JSON Merge)
     const triggerLibraryImport = () => el.inputImportLibrary.click();
-    document.getElementById('btn-sidebar-import').addEventListener('click', triggerLibraryImport);
-    document.getElementById('btn-topbar-import').addEventListener('click', triggerLibraryImport);
     document.getElementById('btn-empty-import-json')?.addEventListener('click', triggerLibraryImport);
     document.getElementById('btn-import-library-merge').addEventListener('click', triggerLibraryImport);
 
@@ -3359,7 +3346,6 @@
     });
 
     // Settings Modal
-    document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
     document.getElementById('btn-close-settings').addEventListener('click', () => {
       el.settingsModal.classList.add('hidden');
     });
