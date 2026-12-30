@@ -1523,9 +1523,96 @@ textarea {
 
 .cloud-sync-box {
   background: var(--bg);
-  padding: 14px;
+  padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--border);
+}
+
+.settings-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.settings-row-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: block;
+}
+
+.settings-row-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cloud-sync-editor {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.hidden-books-panel {
+  margin-top: 10px;
+}
+
+.hidden-books-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.hidden-book-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.hidden-book-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.hidden-books-footer {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.settings-danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-danger-row h3 {
+  margin-bottom: 0;
+}
+
+.settings-footer {
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }
 
 .topbar-sync-btn {
@@ -2734,7 +2821,10 @@ body.on-reader-tab .tabs {
   border: 1px solid var(--primary-bg);
   background: linear-gradient(135deg, var(--surface) 0%, var(--bg) 100%);
   cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
 }
 
 .library-continue-card:hover {
@@ -2850,7 +2940,16 @@ body.on-reader-tab .tabs {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.library-card.is-pressing,
+.library-continue-card.is-pressing {
+  transform: scale(0.97);
+  opacity: 0.9;
 }
 
 .library-card:hover {
@@ -2876,6 +2975,8 @@ body.on-reader-tab .tabs {
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 .lib-gen-cover {
@@ -3299,6 +3400,77 @@ body[data-theme="sepia"] .webtoon-canvas {
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Book Long-Press Action Sheet */
+.book-action-sheet {
+  max-width: 460px;
+}
+
+.book-action-header {
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.book-action-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.book-action-meta h2 {
+  font-size: 16px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-action-list {
+  gap: 10px;
+}
+
+.book-action-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: inherit;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.book-action-item:hover {
+  background: var(--bg-subtle);
+}
+
+.book-action-item.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+  background: var(--danger-bg);
+}
+
+.book-action-item.is-danger .book-action-item-title {
+  color: var(--danger);
+}
+
+.book-action-item-title {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.book-action-item-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.book-action-cancel {
+  margin-top: 2px;
 }
 
 /* Cloud Bookshelf States (On-Demand Download) */

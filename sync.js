@@ -1669,7 +1669,7 @@
       .sort((a, b) => Date.parse(b.modifiedTime || '') - Date.parse(a.modifiedTime || ''));
 
     if (!candidates.length) {
-      throw new Error('雲端尚未找到 kkp_tracker_status.json，請先在電腦執行「更新小說進度儀表板.command」並等待 Google Drive 同步。');
+      throw new Error('雲端尚未找到 kkp_tracker_status.json，請先在電腦執行「4_更新進度.command」並等待 Google Drive 同步。');
     }
 
     const target = candidates[0];

@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600;700&display=swap" />
-  <link rel="stylesheet" href="./styles.css?v=1.6.9" />
+  <link rel="stylesheet" href="./styles.css?v=1.7.0" />
 </head>
 <body data-theme="light">
   <div class="app-shell">
@@ -242,7 +242,7 @@
       <section id="tab-tracker" class="tab-panel">
         <div class="panel-container">
           <div class="tracker-meta-row">
-            <p id="tracker-meta-text" class="hint">尚未同步本機掃描結果。在電腦執行「更新小說進度儀表板.command」後，在畫面頂端下拉即可同步最新追更狀態。</p>
+            <p id="tracker-meta-text" class="hint">尚未同步本機掃描結果。在電腦執行「4_更新進度.command」後，在畫面頂端下拉即可同步最新追更狀態。</p>
             <button id="btn-sync-tracker" class="btn btn-sm btn-primary" type="button">
               <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
               <span>同步追更狀態</span>
@@ -411,106 +411,88 @@
     </div>
   </div>
 
-  <!-- Settings & Backup Modal -->
+  <!-- Settings Modal -->
   <div id="settings-modal" class="modal-backdrop hidden">
     <div class="modal-card modal-scroll">
       <div class="modal-header">
         <h2 class="icon-heading">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>本機書櫃、匯入與備份設定</span>
+          <span>設定</span>
         </h2>
         <button id="btn-close-settings" class="icon-btn" aria-label="關閉設定">
           <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
       <div class="modal-body">
-        <!-- Section 1: Library JSON Merge -->
-        <div class="backup-box first-box">
-          <div class="inline-between">
-            <h3 class="icon-heading">
-              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-              <span>本機書櫃匯入（增量合併 Merge）</span>
-            </h3>
-            <span id="storage-status-pill" class="pill">IndexedDB</span>
+        <!-- Storage Summary -->
+        <div class="settings-status-row">
+          <div>
+            <span class="settings-row-label">本機空間</span>
+            <span id="storage-usage-text" class="settings-row-value">計算中…</span>
           </div>
-          <p class="hint">依小說與章節編號自動合併：只新增或更新變動章節，不會覆蓋現有閱讀進度、書籤與未變動章節。</p>
-          <div class="inline-row wrap-row" style="margin-top: 10px;">
-            <button id="btn-import-library-merge" class="btn btn-primary">
-              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/></svg>
-              <span>選擇小說 JSON 匯入合併</span>
-            </button>
-            <button id="btn-export-full-json" class="btn btn-secondary">
-              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-              <span>匯出完整書庫 JSON</span>
-            </button>
-          </div>
-          <p id="storage-usage-text" class="hint" style="margin-top: 8px;"></p>
+          <span id="storage-status-pill" class="pill">IndexedDB</span>
         </div>
 
-        <!-- Section 2: Lightweight Progress Backup -->
-        <div class="backup-box">
-          <h3 class="icon-heading">
-            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
-            <span>輕量級進度與設定備份（不含正文）</span>
-          </h3>
-          <p class="hint">僅匯出／還原閱讀進度、每話捲動百分比、書籤與排版設定（檔案極小，適合跨手機快速轉移）。</p>
-          <div class="inline-row wrap-row" style="margin-top: 10px;">
-            <button id="btn-export-progress" class="btn btn-secondary">
-              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-              <span>匯出閱讀進度 JSON</span>
-            </button>
-            <button id="btn-import-progress" class="btn btn-secondary">
-              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/></svg>
-              <span>匯入閱讀進度</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Section 3: Phase 2 Cloud Sync -->
+        <!-- Cloud Sync (Collapsible) -->
         <div class="backup-box cloud-sync-box">
           <div class="inline-between">
             <h3 class="icon-heading">
               <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.26 9a3.5 3.5 0 0 1 .24 10z"/></svg>
-              <span>雲端同步設定（Google Drive / GAS）</span>
+              <span>雲端同步</span>
             </h3>
             <span id="cloud-sync-status-pill" class="pill">未設定</span>
           </div>
-          <p class="hint">連線個人 Google Apps Script (GAS) 端點進行增量同步。網址與密鑰僅儲存於本機瀏覽器 localStorage，不會匯出或上傳。</p>
-          <div class="form-field" style="margin-top: 10px;">
-            <label for="setting-gas-url">GAS Web App 網址</label>
-            <input id="setting-gas-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+          <div class="inline-between wrap-row" style="margin-top: 8px; gap: 8px;">
+            <span id="cloud-sync-meta-text" class="hint">已記錄 0 檔</span>
+            <div class="inline-row" style="gap: 6px;">
+              <button id="btn-force-cloud-sync" class="btn btn-sm btn-secondary" type="button">
+                <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                <span>強制重掃</span>
+              </button>
+              <button id="btn-toggle-cloud-edit" class="btn btn-sm btn-ghost" type="button" aria-expanded="false">編輯</button>
+            </div>
           </div>
-          <div class="form-field">
-            <label for="setting-gas-token">存取密鑰（Token）</label>
-            <input id="setting-gas-token" type="password" placeholder="輸入個人存取密鑰（僅存於本機 localStorage）" autocomplete="off" />
-          </div>
-          <div class="inline-between wrap-row">
-            <span id="cloud-sync-meta-text" class="hint">本機同步紀錄：0 個檔案</span>
-            <button id="btn-force-cloud-sync" class="btn btn-sm btn-secondary" type="button">
-              <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-              <span>強制重新掃描（忽略本機同步紀錄）</span>
-            </button>
+          <div id="cloud-sync-editor" class="cloud-sync-editor hidden">
+            <div class="form-field">
+              <label for="setting-gas-url">GAS Web App 網址</label>
+              <input id="setting-gas-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+            </div>
+            <div class="form-field" style="margin-bottom: 0;">
+              <label for="setting-gas-token">存取密鑰（Token）</label>
+              <input id="setting-gas-token" type="password" placeholder="輸入個人存取密鑰（僅存於本機）" autocomplete="off" />
+            </div>
+            <div class="inline-row" style="justify-content: flex-end; margin-top: 10px;">
+              <button id="btn-save-settings" class="btn btn-sm btn-primary" type="button">儲存連線設定</button>
+            </div>
           </div>
         </div>
 
-        <!-- Section 4: Danger Zone -->
-        <div class="backup-box danger-box">
-          <h3 class="icon-heading">
-            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-            <span>危險操作</span>
-          </h3>
-          <p class="hint">清除本機 IndexedDB 中的所有小說正文、詞彙表、書籤與閱讀進度（需要二次確認）。</p>
-          <div style="margin-top: 10px;">
-            <button id="btn-open-clear-confirm" class="btn btn-danger-ghost">清空本機書庫...</button>
+        <!-- Hidden Books (Only visible when at least 1 book is hidden) -->
+        <div id="hidden-books-section" class="backup-box hidden">
+          <div class="inline-between">
+            <h3 class="icon-heading">
+              <span>已隱藏作品</span>
+              <span id="hidden-books-count" class="badge">0</span>
+            </h3>
+            <button id="btn-toggle-hidden-books" class="btn btn-sm btn-ghost" type="button" aria-expanded="false">管理</button>
+          </div>
+          <div id="hidden-books-panel" class="hidden-books-panel hidden">
+            <ul id="hidden-books-list" class="hidden-books-list"></ul>
+            <div id="hidden-books-footer" class="hidden-books-footer hidden">
+              <button id="btn-restore-all-hidden" class="btn btn-sm btn-ghost" type="button">全部恢復顯示</button>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="modal-footer" style="justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <div class="inline-row" style="gap: 8px; align-items: center;">
-          <span id="app-version-label" class="muted" style="font-size: 12.5px;">v1.6.9</span>
-          <button id="btn-force-app-update" class="btn btn-sm btn-ghost" type="button">檢查更新</button>
+
+        <!-- Danger Zone (Compact Single Row) -->
+        <div class="backup-box settings-danger-row danger-box">
+          <h3>清空本機書庫</h3>
+          <button id="btn-open-clear-confirm" class="btn btn-sm btn-danger-ghost" type="button">清空…</button>
         </div>
-        <button id="btn-save-settings" class="btn btn-primary">儲存設定</button>
+      </div>
+      <div class="modal-footer settings-footer">
+        <span id="app-version-label" class="muted" style="font-size: 12.5px;">v1.7.0</span>
+        <button id="btn-force-app-update" class="btn btn-sm btn-secondary" type="button">檢查更新</button>
       </div>
     </div>
   </div>
@@ -629,14 +611,40 @@
     </div>
   </div>
 
+  <!-- Book Long-Press Action Sheet -->
+  <div id="book-action-sheet-backdrop" class="modal-backdrop sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="書本管理操作">
+    <div id="book-action-sheet" class="bottom-sheet book-action-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header book-action-header">
+        <div class="book-action-meta">
+          <h2 id="book-action-title">書本管理</h2>
+          <p id="book-action-subtitle" class="hint"></p>
+        </div>
+        <button id="btn-close-book-action" class="icon-btn" type="button" aria-label="關閉">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body book-action-list">
+        <button id="btn-book-action-offload" class="book-action-item" type="button">
+          <span class="book-action-item-title">清除本機內容（只留封面）</span>
+          <span id="book-action-offload-desc" class="book-action-item-desc">釋放手機空間，保留封面、閱讀進度與書籤（不動雲端）</span>
+        </button>
+        <button id="btn-book-action-remove" class="book-action-item is-danger" type="button">
+          <span class="book-action-item-title">清掉整本書（連封面移除）</span>
+          <span id="book-action-remove-desc" class="book-action-item-desc">清除本機資料並從手機書架隱藏，不動雲端</span>
+        </button>
+        <button id="btn-book-action-cancel" class="btn btn-secondary btn-full book-action-cancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden File Inputs -->
   <input id="input-import-library" type="file" accept=".json,application/json" multiple hidden />
-  <input id="input-import-progress" type="file" accept=".json,application/json" hidden />
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./db.js?v=1.6.9"></script>
-  <script src="./sync.js?v=1.6.9"></script>
-  <script src="./app.js?v=1.6.9"></script>
+  <script src="./db.js?v=1.7.0"></script>
+  <script src="./sync.js?v=1.7.0"></script>
+  <script src="./app.js?v=1.7.0"></script>
 </body>
 </html>
