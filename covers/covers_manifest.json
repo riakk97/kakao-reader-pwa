@@ -1,5 +1,5 @@
 {
-  "count": 20,
+  "count": 21,
   "covers": [
     {
       "id": "gwaedam_work",
@@ -353,6 +353,24 @@
       "kakaoUrl": "https://page.kakao.com/content/56243215",
       "coverKid": "bS0P1I/dJMcabyZrWS/58kmPpAC44UGteY3uFmFH0",
       "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=bS0P1I/dJMcabyZrWS/58kmPpAC44UGteY3uFmFH0&filename=o1"
+    },
+    {
+      "id": "novel_71714458",
+      "title": "後巷天才巫師",
+      "shortTitle": "後巷天才巫師",
+      "koTitle": "뒷골목 천재 마법사",
+      "aliases": [
+        "뒷골목 천재 마법사",
+        "제1화. 제인츠의 삼남매"
+      ],
+      "mediaType": "novel",
+      "file": "novel_71714458.jpg",
+      "width": 0,
+      "height": 0,
+      "sizeKB": 0.0,
+      "kakaoUrl": "https://page.kakao.com/content/71714458",
+      "coverKid": "tLLZO/dJMcaagRhir/bwHXtvkX9KfUVidbz2VYQk",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=tLLZO/dJMcaagRhir/bwHXtvkX9KfUVidbz2VYQk&filename=o1"
     }
   ]
 }
