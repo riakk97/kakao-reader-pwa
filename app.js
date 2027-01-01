@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.7.0';
+  const APP_VERSION = 'v1.7.1';
 
   const DEFAULT_UI = {
     theme: 'light',
@@ -956,7 +956,11 @@
         const item = {
           id: String(entry.id).trim(),
           title: String(entry.title || '').normalize('NFC').trim(),
+          shortTitle: String(entry.shortTitle || '').normalize('NFC').trim(),
           koTitle: String(entry.koTitle || '').normalize('NFC').trim(),
+          aliases: Array.isArray(entry.aliases)
+            ? entry.aliases.map((a) => String(a || '').normalize('NFC').trim()).filter(Boolean)
+            : [],
           mediaType: entry.mediaType === 'webtoon' ? 'webtoon' : 'novel',
           src: `./covers/${cleanFile}`
         };
@@ -970,8 +974,17 @@
     }
   }
 
-  function resolveOfficialCover(target) {
-    if (!target || typeof target !== 'object' || !officialCoversList.length) return '';
+  function isKoreanFallbackTitle(currentTitle, officialTitle) {
+    const cur = String(currentTitle || '').normalize('NFC').trim();
+    const off = String(officialTitle || '').normalize('NFC').trim();
+    if (!cur || !off || cur === off) return false;
+    const hasChinese = (s) => /[\u4E00-\u9FFF]/.test(s);
+    const hasHangul = (s) => /[\uAC00-\uD7A3]/.test(s);
+    return hasChinese(off) && hasHangul(cur) && !hasChinese(cur);
+  }
+
+  function resolveOfficialCoverEntry(target) {
+    if (!target || typeof target !== 'object' || !officialCoversList.length) return null;
     const idCandidates = [
       target.trackerNovel?.id,
       target.novelId,
@@ -981,20 +994,23 @@
     for (const rawId of idCandidates) {
       const id = String(rawId || '').trim();
       if (id && officialCoversById.has(id)) {
-        return officialCoversById.get(id).src;
+        return officialCoversById.get(id);
       }
     }
 
     const mediaType =
       target.mediaType === 'webtoon' || target.novel?.mediaType === 'webtoon' ? 'webtoon' : 'novel';
     const pool = officialCoversList.filter((c) => c.mediaType === mediaType);
-    if (!pool.length) return '';
+    if (!pool.length) return null;
 
     const stripWtSuffix = (s) =>
       String(s || '')
         .normalize('NFC')
         .replace(/(?:[（(]\s*條漫\s*[)）]|\s+條漫)\s*$/, '')
         .trim();
+
+    const normKey = (s) =>
+      ReaderDB.normalizeTitle(stripWtSuffix(s)).replace(/[\s:：_·\-]+/g, '');
 
     const targetNames = Array.from(
       new Set(
@@ -1006,20 +1022,20 @@
           ...(Array.isArray(target.aliases) ? target.aliases : []),
           ...(Array.isArray(target.novel?.aliases) ? target.novel.aliases : [])
         ]
-          .map((s) => ReaderDB.normalizeTitle(stripWtSuffix(s)).replace(/\s+/g, ''))
+          .map(normKey)
           .filter((s) => s.length >= 2)
       )
     );
-    if (!targetNames.length) return '';
+    if (!targetNames.length) return null;
 
     const entryNames = (entry) =>
-      [entry.title, entry.koTitle]
-        .map((s) => ReaderDB.normalizeTitle(stripWtSuffix(s)).replace(/\s+/g, ''))
+      [entry.title, entry.shortTitle, entry.koTitle, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
+        .map(normKey)
         .filter((s) => s.length >= 2);
 
     for (const entry of pool) {
       const eNames = entryNames(entry);
-      if (eNames.some((en) => targetNames.includes(en))) return entry.src;
+      if (eNames.some((en) => targetNames.includes(en))) return entry;
     }
     for (const entry of pool) {
       const eNames = entryNames(entry);
@@ -1033,9 +1049,71 @@
           );
         })
       );
-      if (matched) return entry.src;
+      if (matched) return entry;
     }
-    return '';
+    return null;
+  }
+
+  function resolveOfficialCover(target) {
+    return resolveOfficialCoverEntry(target)?.src || '';
+  }
+
+  async function reconcileLocalNovelTitlesWithOfficial() {
+    try {
+      const localList = await ReaderDB.listNovels();
+      if (!Array.isArray(localList) || !localList.length) return 0;
+      const trackerNovels = ReaderSync.loadTrackerStatus()?.novels || [];
+      let updatedCount = 0;
+
+      for (const novel of localList) {
+        if (!novel || !novel.id) continue;
+        const official = resolveOfficialCoverEntry(novel);
+        const mediaType = novel.mediaType === 'webtoon' ? 'webtoon' : 'novel';
+        let matchedTracker = null;
+        if (!official && Array.isArray(trackerNovels) && trackerNovels.length) {
+          matchedTracker = findMatchingTrackerNovel({ novel, mediaType }, trackerNovels);
+        }
+
+        let preferredTitle = String(official?.title || matchedTracker?.title || '').normalize('NFC').trim();
+        if (!preferredTitle) continue;
+        if (mediaType === 'webtoon' && !/(?:[（(]\s*條漫\s*[)）]|\s+條漫)\s*$/.test(preferredTitle)) {
+          preferredTitle = `${preferredTitle}（條漫）`;
+        }
+
+        if (!isKoreanFallbackTitle(novel.title, preferredTitle)) continue;
+
+        const oldTitle = String(novel.title || '').normalize('NFC').trim();
+        const extraAliases = [
+          oldTitle,
+          official?.koTitle,
+          matchedTracker?.koTitle,
+          ...(Array.isArray(novel.aliases) ? novel.aliases : [])
+        ]
+          .map((a) => String(a || '').normalize('NFC').trim())
+          .filter((a) => a && a !== preferredTitle);
+
+        const dedupedAliases = [];
+        const seen = new Set();
+        for (const a of extraAliases) {
+          const k = ReaderDB.normalizeTitle(a);
+          if (!k || seen.has(k)) continue;
+          seen.add(k);
+          dedupedAliases.push(a);
+        }
+
+        novel.title = preferredTitle;
+        if (dedupedAliases.length) novel.aliases = dedupedAliases;
+        await ReaderDB.saveNovel(novel);
+        updatedCount++;
+      }
+
+      if (updatedCount > 0) {
+        novels = await ReaderDB.listNovels();
+      }
+      return updatedCount;
+    } catch {
+      return 0;
+    }
   }
 
   function buildCoverMarkup(item, overrideCover = '') {
@@ -1355,7 +1433,23 @@
       localOverview: Array.isArray(libraryOverview) ? libraryOverview : [],
       localManifest: Array.isArray(localManifestCache) ? localManifestCache : [],
       trackerStatus: trackerData
-    }).filter((book) => !isBookHidden(book, hiddenBooks));
+    })
+      .map((book) => {
+        const official = resolveOfficialCoverEntry(book);
+        if (official?.title && isKoreanFallbackTitle(book.title, official.title)) {
+          const prevTitle = String(book.title || '').normalize('NFC').trim();
+          const mergedAliases = Array.from(
+            new Set([prevTitle, ...(Array.isArray(book.aliases) ? book.aliases : [])].filter((a) => a && a !== official.title))
+          );
+          return {
+            ...book,
+            title: official.title,
+            aliases: mergedAliases
+          };
+        }
+        return book;
+      })
+      .filter((book) => !isBookHidden(book, hiddenBooks));
   }
 
   function refreshWaitfreeCountdownsInPlace() {
@@ -1526,7 +1620,7 @@
                 <span>繼續閱讀</span>
                 <span class="media-pill ${isWebtoon ? 'is-webtoon' : ''}">${isWebtoon ? '條漫' : '小說'}</span>
               </div>
-              <div class="library-continue-title">${escapeHtml(continueItem.novel.title)}</div>
+              <div class="library-continue-title">${escapeHtml(continueBook.title || continueItem.novel.title)}</div>
               <div class="library-continue-meta">${escapeHtml(metaParts.join(' · '))}</div>
               <div class="library-progress-bar"><div class="library-progress-fill" style="width:${progRatio}%"></div></div>
             </div>
@@ -2840,6 +2934,7 @@
         }
       });
       cloudCatalog = res.catalog || { scannedAt: Date.now(), files: [] };
+      await reconcileLocalNovelTitlesWithOfficial();
       await refreshLibraryOverview();
       renderTrackerTab();
 
@@ -2920,6 +3015,7 @@
       });
 
       const keepActiveId = activeNovel?.id || res.primaryNovelId;
+      await reconcileLocalNovelTitlesWithOfficial();
       await loadNovelContext(keepActiveId, activeNovel?.id === keepActiveId ? activeChapter?.key || null : null);
       renderTrackerTab();
 
@@ -4199,6 +4295,7 @@
       console.warn('Init repair failed:', err);
       return null;
     });
+    await reconcileLocalNovelTitlesWithOfficial();
     await loadNovelContext(uiSettings.activeNovelId);
     await refreshLibraryOverview();
     switchTab('library', { historyAction: 'none' });

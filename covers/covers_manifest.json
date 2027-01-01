@@ -1,10 +1,14 @@
 {
-  "count": 11,
+  "count": 19,
   "covers": [
     {
       "id": "gwaedam_work",
       "title": "即使掉進怪談仍要上班",
+      "shortTitle": "怪談上班",
       "koTitle": "괴담에 떨어져도 출근을 해야 하는구나",
+      "aliases": [
+        "怪談上班"
+      ],
       "mediaType": "novel",
       "file": "gwaedam_work.jpg",
       "width": 694,
@@ -17,7 +21,11 @@
     {
       "id": "regressor_tower",
       "title": "回歸者的怪談塔攻略法",
+      "shortTitle": "怪談塔攻略法",
       "koTitle": "회귀자의 괴담 탑 공략법",
+      "aliases": [
+        "怪談塔攻略法"
+      ],
       "mediaType": "novel",
       "file": "regressor_tower.jpg",
       "width": 700,
@@ -30,7 +38,11 @@
     {
       "id": "young_god",
       "title": "我是年幼的神，請撫養我",
+      "shortTitle": "年幼的神",
       "koTitle": "어린 신인데 키워주시죠",
+      "aliases": [
+        "年幼的神"
+      ],
       "mediaType": "novel",
       "file": "young_god.jpg",
       "width": 720,
@@ -43,7 +55,9 @@
     {
       "id": "black_badger",
       "title": "黑獾",
+      "shortTitle": "黑獾",
       "koTitle": "블랙배저",
+      "aliases": [],
       "mediaType": "novel",
       "file": "black_badger.jpg",
       "width": 720,
@@ -56,7 +70,11 @@
     {
       "id": "weird_company_no_humans",
       "title": "怪異公司裡沒有半個人類",
+      "shortTitle": "怪異公司",
       "koTitle": "괴이 회사에 사람 새끼가 없다",
+      "aliases": [
+        "怪異公司"
+      ],
       "mediaType": "novel",
       "file": "weird_company_no_humans.jpg",
       "width": 720,
@@ -69,7 +87,11 @@
     {
       "id": "debut_or_die",
       "title": "不出道就會死的病",
+      "shortTitle": "出道死",
       "koTitle": "데뷔 못 하면 죽는 병 걸림",
+      "aliases": [
+        "出道死"
+      ],
       "mediaType": "novel",
       "file": "debut_or_die.jpg",
       "width": 694,
@@ -82,7 +104,11 @@
     {
       "id": "trash_pd_idol",
       "title": "混混PD的偶像生存記",
+      "shortTitle": "混混PD",
       "koTitle": "망나니 PD 아이돌로 살아남기",
+      "aliases": [
+        "混混PD"
+      ],
       "mediaType": "novel",
       "file": "trash_pd_idol.jpg",
       "width": 720,
@@ -93,9 +119,49 @@
       "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=bByxQu/hAKLC5ZOw4/w5M9bIe5jAUItD9NW4Do21&filename=o1"
     },
     {
+      "id": "nine_tailed_fox_idol",
+      "title": "千年九尾狐偶像",
+      "shortTitle": "九尾狐偶像",
+      "koTitle": "천 년 묵은 구미호 아이돌",
+      "aliases": [
+        "九尾狐偶像"
+      ],
+      "mediaType": "novel",
+      "file": "nine_tailed_fox_idol.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 618.0,
+      "kakaoUrl": "https://page.kakao.com/content/71041008",
+      "coverKid": "hnFkT/dJMcaa1oLWz/dnCMx6y93xgTUxQh1yOkaK",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=hnFkT/dJMcaa1oLWz/dnCMx6y93xgTUxQh1yOkaK&filename=o1"
+    },
+    {
+      "id": "apocalypse_tower_survivor",
+      "title": "成為末日級高塔的唯一倖存者",
+      "shortTitle": "末日級高塔",
+      "koTitle": "종말급 탑의 유일한 생존자가 되었다",
+      "aliases": [
+        "종말급 탑의 유일한 생존자가 되었다",
+        "末日級高塔"
+      ],
+      "mediaType": "novel",
+      "file": "apocalypse_tower_survivor.jpg",
+      "width": 694,
+      "height": 972,
+      "sizeKB": 249.0,
+      "kakaoUrl": "https://page.kakao.com/content/70929061",
+      "coverKid": "ic8K1/dJMcagf8EMV/Ok41zyjS4bSp8FKFVt97kk",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=ic8K1/dJMcagf8EMV/Ok41zyjS4bSp8FKFVt97kk&filename=o1"
+    },
+    {
       "id": "webtoon_gwaedam_work",
       "title": "即使掉進怪談仍要上班（條漫）",
+      "shortTitle": "怪談上班條漫",
       "koTitle": "괴담에 떨어져도 출근을 해야 하는구나",
+      "aliases": [
+        "怪談上班",
+        "怪談上班條漫"
+      ],
       "mediaType": "webtoon",
       "file": "webtoon_gwaedam_work.jpg",
       "width": 720,
@@ -108,7 +174,12 @@
     {
       "id": "webtoon_debut_or_die",
       "title": "不出道就會死的病（條漫）",
+      "shortTitle": "出道死條漫",
       "koTitle": "데뷔 못 하면 죽는 병 걸림",
+      "aliases": [
+        "出道死",
+        "出道死條漫"
+      ],
       "mediaType": "webtoon",
       "file": "webtoon_debut_or_die.jpg",
       "width": 720,
@@ -121,7 +192,12 @@
     {
       "id": "webtoon_husband_my_side",
       "title": "讓丈夫站到我這邊的方法（條漫）",
+      "shortTitle": "讓丈夫站我這邊條漫",
       "koTitle": "남편을 내 편으로 만드는 방법",
+      "aliases": [
+        "讓丈夫站到我這邊的方法",
+        "讓丈夫站我這邊條漫"
+      ],
       "mediaType": "webtoon",
       "file": "webtoon_husband_my_side.jpg",
       "width": 720,
@@ -134,7 +210,12 @@
     {
       "id": "webtoon_black_haze",
       "title": "黑色迷霧（條漫）",
+      "shortTitle": "黑色迷霧條漫",
       "koTitle": "블랙 헤이즈",
+      "aliases": [
+        "黑色迷霧",
+        "黑色迷霧條漫"
+      ],
       "mediaType": "webtoon",
       "file": "webtoon_black_haze.jpg",
       "width": 720,
@@ -143,6 +224,115 @@
       "kakaoUrl": "https://page.kakao.com/content/65986358",
       "coverKid": "Kysbz/dJMcabGBJeT/3cD1KWA3T0tDy3EaW8xkU0",
       "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=Kysbz/dJMcabGBJeT/3cD1KWA3T0tDy3EaW8xkU0&filename=o1"
+    },
+    {
+      "id": "webtoon_trash_pd_idol",
+      "title": "混混PD的偶像生存記（條漫）",
+      "shortTitle": "混混PD條漫",
+      "koTitle": "망나니 PD 아이돌로 살아남기",
+      "aliases": [
+        "混混PD的偶像生存記",
+        "混混PD條漫"
+      ],
+      "mediaType": "webtoon",
+      "file": "webtoon_trash_pd_idol.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 1015.3,
+      "kakaoUrl": "https://page.kakao.com/content/66112032",
+      "coverKid": "bqrZKK/dJMcajaS7iY/rbNSPKVDkAHistNLoixSd1",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=bqrZKK/dJMcajaS7iY/rbNSPKVDkAHistNLoixSd1&filename=o1"
+    },
+    {
+      "id": "webtoon_master_this_family",
+      "title": "今生我來當家主（條漫）",
+      "shortTitle": "今生我來當家主條漫",
+      "koTitle": "이번 생은 가주가 되겠습니다",
+      "aliases": [
+        "今生我來當家主",
+        "今生我來當家主條漫"
+      ],
+      "mediaType": "webtoon",
+      "file": "webtoon_master_this_family.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 1279.9,
+      "kakaoUrl": "https://page.kakao.com/content/56566288",
+      "coverKid": "SOvFC/dJMcaaUVxKE/TFaVuMuu4rut6IJw9C7UxK",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=SOvFC/dJMcaaUVxKE/TFaVuMuu4rut6IJw9C7UxK&filename=o1"
+    },
+    {
+      "id": "save_flop_idol_cooking",
+      "title": "靠手藝拯救糊團人生",
+      "shortTitle": "靠手藝救糊團",
+      "koTitle": "손맛으로 구제하는 망돌 인생",
+      "aliases": [
+        "손맛으로 구제하는 망돌 인생",
+        "靠手藝救糊團"
+      ],
+      "mediaType": "novel",
+      "file": "save_flop_idol_cooking.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 814.8,
+      "kakaoUrl": "https://page.kakao.com/content/60571833",
+      "coverKid": "djKicn/hzKkWq5nj1/gWWIFTli1kXNWkosk8tp9k",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=djKicn/hzKkWq5nj1/gWWIFTli1kXNWkosk8tp9k&filename=o1"
+    },
+    {
+      "id": "regression_whitepaper_idol",
+      "title": "給失去初心的偶像的回歸白皮書",
+      "shortTitle": "初心偶像",
+      "koTitle": "초심 잃은 아이돌을 위한 회귀 백서",
+      "aliases": [
+        "초심 잃은 아이돌을 위한 회귀 백서",
+        "初心偶像"
+      ],
+      "mediaType": "novel",
+      "file": "regression_whitepaper_idol.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 328.9,
+      "kakaoUrl": "https://page.kakao.com/content/61847828",
+      "coverKid": "bdoUcE/hAFPMS8kDW/3Lf0zzy8KLaEnkq7iPU5HK",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=bdoUcE/hAFPMS8kDW/3Lf0zzy8KLaEnkq7iPU5HK&filename=o1"
+    },
+    {
+      "id": "genius_idol_strategy",
+      "title": "天才偶像的演藝圈攻略法",
+      "shortTitle": "天才偶像攻略法",
+      "koTitle": "천재 아이돌의 연예계 공략법",
+      "aliases": [
+        "천재 아이돌의 연예계 공략법",
+        "天才偶像攻略法"
+      ],
+      "mediaType": "novel",
+      "file": "genius_idol_strategy.jpg",
+      "width": 720,
+      "height": 972,
+      "sizeKB": 197.3,
+      "kakaoUrl": "https://page.kakao.com/content/56451537",
+      "coverKid": "dv5e9/hyLjdTkFaL/yUQjMd6zKEfr8hkur9mIt1",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=dv5e9/hyLjdTkFaL/yUQjMd6zKEfr8hkur9mIt1&filename=o1"
+    },
+    {
+      "id": "webtoon_solo_leveling_ragnarok",
+      "title": "我獨自升級：諸神黃昏（條漫）",
+      "shortTitle": "我獨自升級諸神黃昏",
+      "koTitle": "나 혼자만 레벨업 : 라그나로크",
+      "aliases": [
+        "나 혼자만 레벨업 _ 라그나로크",
+        "나 혼자만 레벨업",
+        "我獨自升級諸神黃昏"
+      ],
+      "mediaType": "webtoon",
+      "file": "webtoon_solo_leveling_ragnarok.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 276.8,
+      "kakaoUrl": "",
+      "coverKid": "",
+      "cdnUrl": "https://i.namu.wiki/i/BbRQVsDClXGoiNWO5zzSYdb7nRqrQbkbWtbu2Iaxqv1doP8vPEkIAaEv83nARmW7pyXBPEmb82c9r8Zyj-5xrA.webp"
     }
   ]
 }
