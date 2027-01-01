@@ -1,5 +1,5 @@
 {
-  "count": 19,
+  "count": 20,
   "covers": [
     {
       "id": "gwaedam_work",
@@ -329,10 +329,30 @@
       "file": "webtoon_solo_leveling_ragnarok.jpg",
       "width": 720,
       "height": 1030,
-      "sizeKB": 276.8,
-      "kakaoUrl": "",
-      "coverKid": "",
-      "cdnUrl": "https://i.namu.wiki/i/BbRQVsDClXGoiNWO5zzSYdb7nRqrQbkbWtbu2Iaxqv1doP8vPEkIAaEv83nARmW7pyXBPEmb82c9r8Zyj-5xrA.webp"
+      "sizeKB": 1122.1,
+      "kakaoUrl": "https://page.kakao.com/content/64612703",
+      "coverKid": "bl4qhm/dJMcaiF8OB8/xbtvrPKKWp9c9aki0WPPEk",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=bl4qhm/dJMcaiF8OB8/xbtvrPKKWp9c9aki0WPPEk&filename=o1"
+    },
+    {
+      "id": "webtoon_sss_suicide_hunter",
+      "title": "SSS級死而復生的獵人（條漫）",
+      "shortTitle": "SSS級獵人條漫",
+      "koTitle": "SSS급 죽어야 사는 헌터",
+      "aliases": [
+        "SSS급 죽어야 사는 헌터",
+        "SSS級死而復生的獵人",
+        "SSS級自殺獵人",
+        "SSS級獵人條漫"
+      ],
+      "mediaType": "webtoon",
+      "file": "webtoon_sss_suicide_hunter.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 321.8,
+      "kakaoUrl": "https://page.kakao.com/content/56243215",
+      "coverKid": "bS0P1I/dJMcabyZrWS/58kmPpAC44UGteY3uFmFH0",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=bS0P1I/dJMcabyZrWS/58kmPpAC44UGteY3uFmFH0&filename=o1"
     }
   ]
 }
