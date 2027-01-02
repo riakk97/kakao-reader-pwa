@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.7.4';
+  const APP_VERSION = 'v1.7.5';
 
   const DEFAULT_UI = {
     theme: 'light',

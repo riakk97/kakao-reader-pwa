@@ -1,5 +1,5 @@
 {
-  "count": 22,
+  "count": 25,
   "covers": [
     {
       "id": "gwaedam_work",
@@ -361,33 +361,87 @@
       "koTitle": "뒷골목 천재 마법사",
       "aliases": [
         "뒷골목 천재 마법사",
-        "제1화. 제인츠의 삼남매"
+        "제32화. 용혈족"
       ],
       "mediaType": "novel",
       "file": "novel_71714458.jpg",
-      "width": 0,
-      "height": 0,
-      "sizeKB": 0.0,
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 255.7,
       "kakaoUrl": "https://page.kakao.com/content/71714458",
       "coverKid": "tLLZO/dJMcaagRhir/bwHXtvkX9KfUVidbz2VYQk",
       "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=tLLZO/dJMcaagRhir/bwHXtvkX9KfUVidbz2VYQk&filename=o1"
     },
     {
       "id": "novel_68473234",
-      "title": "編輯的生存法則",
-      "shortTitle": "編輯的生存法則",
+      "title": "編輯的生存守則",
+      "shortTitle": "編輯的生存守則",
       "koTitle": "편집자의 생존수칙",
       "aliases": [
         "편집자의 생존수칙"
       ],
       "mediaType": "novel",
       "file": "novel_68473234.jpg",
-      "width": 0,
-      "height": 0,
-      "sizeKB": 0.0,
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 194.4,
       "kakaoUrl": "https://page.kakao.com/content/68473234",
       "coverKid": "QrvPA/dJMcahfCOHc/omBXKjlra18ZrNyZJIkw40",
       "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=QrvPA/dJMcahfCOHc/omBXKjlra18ZrNyZJIkw40&filename=o1"
+    },
+    {
+      "id": "novel_68473234",
+      "title": "編輯的生存守則",
+      "shortTitle": "編輯的生存守則",
+      "koTitle": "편집자의 생존수칙",
+      "aliases": [
+        "편집자의 생존수칙"
+      ],
+      "mediaType": "novel",
+      "file": "novel_68473234.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 194.4,
+      "kakaoUrl": "https://page.kakao.com/content/68473234",
+      "coverKid": "QrvPA/dJMcahfCOHc/omBXKjlra18ZrNyZJIkw40",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=QrvPA/dJMcahfCOHc/omBXKjlra18ZrNyZJIkw40&filename=o1"
+    },
+    {
+      "id": "novel_71714458",
+      "title": "後巷天才巫師",
+      "shortTitle": "後巷天才巫師",
+      "koTitle": "뒷골목 천재 마법사",
+      "aliases": [
+        "뒷골목 천재 마법사",
+        "제32화. 용혈족"
+      ],
+      "mediaType": "novel",
+      "file": "novel_71714458.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 255.7,
+      "kakaoUrl": "https://page.kakao.com/content/71714458",
+      "coverKid": "tLLZO/dJMcaagRhir/bwHXtvkX9KfUVidbz2VYQk",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=tLLZO/dJMcaagRhir/bwHXtvkX9KfUVidbz2VYQk&filename=o1"
+    },
+    {
+      "id": "webtoon_71804347",
+      "title": "馬爾塞克英雄回來了（條漫）",
+      "shortTitle": "馬爾塞克英雄回來了條漫",
+      "koTitle": "말석 영웅이 회귀했다",
+      "aliases": [
+        "馬爾塞克英雄回來了",
+        "말석 영웅이 회귀했다",
+        "馬爾塞克英雄回來了條漫"
+      ],
+      "mediaType": "webtoon",
+      "file": "webtoon_71804347.jpg",
+      "width": 720,
+      "height": 1030,
+      "sizeKB": 1048.1,
+      "kakaoUrl": "https://page.kakao.com/content/71804347",
+      "coverKid": "c9OSA/dJMcadkpeqT/LuRUBfFsAltp4erSTGhTt0",
+      "cdnUrl": "https://page-images.kakaoentcdn.com/download/resource?kid=c9OSA/dJMcadkpeqT/LuRUBfFsAltp4erSTGhTt0&filename=o1"
     }
   ]
 }
